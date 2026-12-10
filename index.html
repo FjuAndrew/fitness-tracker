@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="健身紀錄">
+  <title>健身紀錄</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app"></main>
+  <nav id="tabbar">
+    <a href="#/" data-tab="home">🏋️<span>訓練</span></a>
+    <a href="#/history" data-tab="history">📅<span>歷史</span></a>
+    <a href="#/exercises" data-tab="exercises">📋<span>動作</span></a>
+    <a href="#/settings" data-tab="settings">⚙️<span>設定</span></a>
+  </nav>
+  <div id="modal-root"></div>
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

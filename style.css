@@ -1,0 +1,64 @@
+:root {
+  --bg: #111827; --card: #1f2937; --line: #374151; --text: #f9fafb; --muted: #9ca3af;
+  --accent: #22c55e; --accent-dark: #15803d; --danger: #ef4444;
+  --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif; font-size: 16px; }
+main { padding: calc(12px + var(--safe-t)) 14px calc(84px + var(--safe-b)); max-width: 640px; margin: 0 auto; }
+h1 { font-size: 24px; margin: 8px 0 14px; }
+h2 { font-size: 18px; margin: 18px 0 8px; }
+.muted { color: var(--muted); font-size: 14px; }
+.card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+.row { display: flex; align-items: center; gap: 8px; }
+.between { justify-content: space-between; }
+.grow { flex: 1; }
+button { font: inherit; color: var(--text); background: var(--line); border: 0; border-radius: 10px;
+  padding: 10px 14px; cursor: pointer; }
+button:active { opacity: .7; }
+button.primary { background: var(--accent); color: #052e16; font-weight: 700; }
+button.big { width: 100%; padding: 16px; font-size: 18px; }
+button.danger { background: transparent; color: var(--danger); }
+button.ghost { background: transparent; color: var(--muted); padding: 6px 8px; }
+button.chip { padding: 6px 12px; border-radius: 999px; font-size: 14px; }
+button.chip.on { background: var(--accent); color: #052e16; }
+input[type=text], input[type=search], input[type=number], textarea {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px; width: 100%; }
+a { color: var(--accent); }
+.list-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 2px;
+  border-bottom: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.list-item:last-child { border-bottom: 0; }
+
+/* 訓練中 */
+.rest-banner { position: sticky; top: 0; z-index: 5; background: var(--accent-dark); color: #fff;
+  border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between;
+  font-variant-numeric: tabular-nums; }
+.rest-banner b { font-size: 22px; }
+.sets { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+.sets th { color: var(--muted); font-weight: 400; font-size: 13px; text-align: left; padding: 4px; }
+.sets td { padding: 8px 4px; border-top: 1px solid var(--line); }
+.sets tr.tap { cursor: pointer; }
+.stepper { display: flex; align-items: center; gap: 4px; flex: 1; }
+.stepper button { width: 42px; padding: 10px 0; font-size: 20px; line-height: 1; }
+.stepper input { text-align: center; font-size: 20px; padding: 8px 2px; min-width: 0; }
+.stepper-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.inputs { display: flex; gap: 10px; margin-bottom: 10px; }
+.inputs > div { flex: 1; min-width: 0; }
+
+/* 分頁列 */
+#tabbar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #0b1220;
+  border-top: 1px solid var(--line); padding-bottom: var(--safe-b); z-index: 10; }
+#tabbar a { flex: 1; text-align: center; padding: 8px 0 6px; text-decoration: none; color: var(--muted); font-size: 20px; }
+#tabbar a span { display: block; font-size: 11px; }
+#tabbar a.on { color: var(--accent); }
+
+/* 彈出視窗 */
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 20; display: flex; align-items: flex-end; }
+.modal { background: var(--card); width: 100%; max-width: 640px; margin: 0 auto; border-radius: 16px 16px 0 0;
+  padding: 16px 16px calc(16px + var(--safe-b)); max-height: 85vh; overflow-y: auto; }
+.modal h2 { margin-top: 0; }
+.stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.stat { background: var(--bg); border-radius: 10px; padding: 10px; }
+.stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }

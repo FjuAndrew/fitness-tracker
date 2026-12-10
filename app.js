@@ -1,0 +1,502 @@
+'use strict';
+
+// ---------- 小工具 ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LB_PER_KG = 1 / 0.45359237;
+const round1 = (n) => Math.round(n * 10) / 10;
+const fmtNum = (n) => (Number.isInteger(n) ? String(n) : String(round1(n)));
+
+function convert(w, from, to) {
+  if (from === to) return w;
+  return from === 'kg' ? w * LB_PER_KG : w / LB_PER_KG;
+}
+function fmtDur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+function fmtDate(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）`;
+}
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+const fmtSet = (s) => `${fmtNum(s.weight)}${s.unit}×${s.reps}`;
+
+// ---------- 狀態 ----------
+const state = {
+  unit: 'kg',
+  exercises: [],        // 全部動作
+  workouts: [],         // 全部訓練（含進行中）
+  drafts: {},           // 每個動作目前輸入框裡的重量/次數 { entryId: { weight, reps } }
+};
+const exName = (id) => state.exercises.find((e) => e.id === id)?.name ?? '（已刪除的動作）';
+const activeWorkout = () => state.workouts.find((w) => !w.endedAt) || null;
+const finishedWorkouts = () => state.workouts.filter((w) => w.endedAt).sort((a, b) => b.startedAt - a.startedAt);
+
+async function loadAll() {
+  state.unit = await DB.getSetting('unit', 'kg');
+  state.exercises = await DB.getAll('exercises');
+  state.workouts = await DB.getAll('workouts');
+}
+async function saveWorkout(w) {
+  w.updatedAt = Date.now();
+  await DB.put('workouts', w);
+  const i = state.workouts.findIndex((x) => x.id === w.id);
+  if (i >= 0) state.workouts[i] = w; else state.workouts.push(w);
+}
+async function saveExercise(e) {
+  e.updatedAt = Date.now();
+  await DB.put('exercises', e);
+  const i = state.exercises.findIndex((x) => x.id === e.id);
+  if (i >= 0) state.exercises[i] = e; else state.exercises.push(e);
+}
+
+// ---------- 計算 ----------
+const allSets = (w) => w.entries.flatMap((en) => en.sets);
+function lastCompletedAt(w) {
+  let t = 0;
+  for (const s of allSets(w)) t = Math.max(t, s.completedAt);
+  return t || null;
+}
+// 休息時間 = 這組完成時間 − 這場訓練中「上一組」完成時間（不分動作）
+function recomputeRests(w) {
+  const sets = allSets(w).sort((a, b) => a.completedAt - b.completedAt);
+  sets.forEach((s, i) => { s.restSec = i === 0 ? null : Math.round((s.completedAt - sets[i - 1].completedAt) / 1000); });
+}
+function volume(w, unit) {
+  return allSets(w).reduce((sum, s) => sum + convert(s.weight, s.unit, unit) * s.reps, 0);
+}
+function workoutDuration(w) {
+  const end = w.endedAt || Date.now();
+  return (end - w.startedAt) / 1000;
+}
+// 某動作上一次（不含目前這場）的組數
+function previousSets(exerciseId, excludeWorkoutId) {
+  const ws = state.workouts
+    .filter((w) => w.id !== excludeWorkoutId && w.entries.some((en) => en.exerciseId === exerciseId && en.sets.length))
+    .sort((a, b) => b.startedAt - a.startedAt);
+  if (!ws.length) return null;
+  return { workout: ws[0], sets: ws[0].entries.filter((en) => en.exerciseId === exerciseId).flatMap((en) => en.sets) };
+}
+function draftFor(w, entry) {
+  if (state.drafts[entry.id]) return state.drafts[entry.id];
+  const last = entry.sets[entry.sets.length - 1];
+  let d;
+  if (last) d = { weight: round1(convert(last.weight, last.unit, state.unit)), reps: last.reps };
+  else {
+    const prev = previousSets(entry.exerciseId, w.id);
+    const s = prev?.sets[0];
+    d = s ? { weight: round1(convert(s.weight, s.unit, state.unit)), reps: s.reps } : { weight: '', reps: '' };
+  }
+  state.drafts[entry.id] = d;
+  return d;
+}
+// 動作依最近使用排序
+function exercisesByRecent() {
+  const lastUsed = {};
+  for (const w of state.workouts) for (const en of w.entries) {
+    lastUsed[en.exerciseId] = Math.max(lastUsed[en.exerciseId] || 0, w.startedAt);
+  }
+  return [...state.exercises].sort((a, b) => (lastUsed[b.id] || 0) - (lastUsed[a.id] || 0) || a.name.localeCompare(b.name, 'zh-Hant'));
+}
+
+// ---------- 彈出視窗 ----------
+function openModal(html, onMount) {
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="modal-bg"><div class="modal">${html}</div></div>`;
+  const bg = root.firstElementChild;
+  bg.addEventListener('click', (e) => { if (e.target === bg) closeModal(); });
+  onMount?.(bg.firstElementChild);
+}
+function closeModal() { $('#modal-root').innerHTML = ''; }
+function confirmBox(message, okText = '確定', danger = false) {
+  return new Promise((resolve) => {
+    openModal(`<p>${esc(message)}</p>
+      <div class="row"><button class="grow" data-a="no">取消</button>
+      <button class="grow ${danger ? '' : 'primary'}" style="${danger ? 'background:var(--danger)' : ''}" data-a="ok">${esc(okText)}</button></div>`, (m) => {
+      m.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a) { closeModal(); resolve(a === 'ok'); }
+      });
+    });
+  });
+}
+function toast(msg) {
+  const t = document.createElement('div');
+  t.textContent = msg;
+  t.style.cssText = 'position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:999px;z-index:30;font-size:14px';
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 1800);
+}
+
+// ---------- 路由 ----------
+const app = $('#app');
+function route() {
+  const hash = location.hash || '#/';
+  const [, page, id] = hash.split('/');
+  const tab = { '': 'home', workout: 'history', history: 'history', exercises: 'exercises', exercise: 'exercises', settings: 'settings' }[page || ''] || 'home';
+  document.querySelectorAll('#tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  closeModal();
+  if (page === 'history') return renderHistory();
+  if (page === 'workout' && id) return renderWorkoutDetail(id);
+  if (page === 'exercises') return renderExercises();
+  if (page === 'exercise' && id) return renderExerciseDetail(id);
+  if (page === 'settings') return renderSettings();
+  return activeWorkout() ? renderActive() : renderHome();
+}
+window.addEventListener('hashchange', route);
+
+// ---------- 首頁 ----------
+function workoutSummaryLine(w) {
+  const names = [...new Set(w.entries.filter((en) => en.sets.length).map((en) => exName(en.exerciseId)))];
+  return `${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}<br><span class="muted">${esc(names.join('、'))}</span>`;
+}
+function renderHome() {
+  app.onclick = null; app.oninput = null;
+  const recent = finishedWorkouts().slice(0, 5);
+  app.innerHTML = `
+    <h1>健身紀錄</h1>
+    <button class="primary big" id="start">開始訓練</button>
+    <h2>最近訓練</h2>
+    <div class="card">${recent.length ? recent.map((w) => `
+      <a class="list-item" href="#/workout/${w.id}"><div><b>${fmtDate(w.startedAt)}</b><br>${workoutSummaryLine(w)}</div><span>›</span></a>`).join('')
+      : '<p class="muted">還沒有紀錄，按上面的按鈕開始第一次訓練吧。</p>'}</div>`;
+  $('#start').onclick = async () => {
+    await saveWorkout({ id: uid(), startedAt: Date.now(), endedAt: null, note: '', entries: [] });
+    route();
+  };
+}
+
+// ---------- 訓練中 ----------
+function setsTable(entry, editable) {
+  if (!entry.sets.length) return '';
+  return `<table class="sets"><tr><th>#</th><th>重量</th><th>次數</th><th>組間休息</th><th>時間</th></tr>
+    ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}">
+      <td>${i + 1}</td><td>${fmtNum(s.weight)} ${s.unit}</td><td>${s.reps}</td>
+      <td>${s.restSec == null ? '—' : fmtDur(s.restSec)}</td><td class="muted">${fmtTime(s.completedAt)}</td></tr>`).join('')}
+  </table>`;
+}
+function stepper(kind, entryId, value, unitLabel) {
+  const mode = kind === 'weight' ? 'decimal' : 'numeric';
+  return `<div><div class="stepper-label">${kind === 'weight' ? `重量（${unitLabel}）` : '次數'}</div>
+    <div class="stepper"><button data-step="${kind}" data-dir="-1" data-entry="${entryId}">−</button>
+    <input type="text" inputmode="${mode}" data-field="${kind}" data-entry="${entryId}" value="${esc(value)}">
+    <button data-step="${kind}" data-dir="1" data-entry="${entryId}">+</button></div></div>`;
+}
+function renderActive() {
+  const w = activeWorkout();
+  const last = lastCompletedAt(w);
+  app.innerHTML = `
+    <div class="row between"><h1>訓練中 <span class="muted" data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></h1>
+      <button class="primary" id="finish">結束</button></div>
+    ${last ? `<div class="rest-banner"><span>距上一組完成</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>` : ''}
+    ${w.entries.map((en) => {
+      const d = draftFor(w, en);
+      const prev = previousSets(en.exerciseId, w.id);
+      return `<div class="card" data-card="${en.id}">
+        <div class="row between"><b>${esc(exName(en.exerciseId))}</b>
+          ${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}</div>
+        <div class="muted">上次${prev ? `（${fmtDate(prev.workout.startedAt)}）：${prev.sets.map(fmtSet).join('、')}` : '：無紀錄'}</div>
+        ${setsTable(en, true)}
+        <div class="inputs">${stepper('weight', en.id, d.weight, state.unit)}${stepper('reps', en.id, d.reps)}</div>
+        <button class="primary big" data-complete="${en.id}">✓ 完成第 ${en.sets.length + 1} 組</button>
+      </div>`;
+    }).join('')}
+    <button class="big" id="add-ex">＋ 新增動作</button>`;
+
+  $('#add-ex').onclick = () => pickExercise(async (exId) => {
+    w.entries.push({ id: uid(), exerciseId: exId, sets: [] });
+    await saveWorkout(w);
+    renderActive();
+    window.scrollTo(0, document.body.scrollHeight);
+  });
+  $('#finish').onclick = () => finishWorkout(w);
+
+  app.oninput = (e) => {
+    const f = e.target.dataset.field;
+    if (f) state.drafts[e.target.dataset.entry][f] = e.target.value;
+  };
+  app.onclick = async (e) => {
+    const step = e.target.closest('[data-step]');
+    if (step) {
+      const { entry, dir } = step.dataset;
+      const kind = step.dataset.step;
+      const d = state.drafts[entry];
+      const inc = kind === 'weight' ? (state.unit === 'kg' ? 2.5 : 5) : 1;
+      const cur = parseFloat(d[kind]) || 0;
+      d[kind] = Math.max(0, round1(cur + inc * Number(dir)));
+      $(`input[data-field="${kind}"][data-entry="${entry}"]`).value = d[kind];
+      return;
+    }
+    const done = e.target.closest('[data-complete]');
+    if (done) return completeSet(w, done.dataset.complete);
+    const rm = e.target.closest('[data-remove-entry]');
+    if (rm) {
+      w.entries = w.entries.filter((en) => en.id !== rm.dataset.removeEntry);
+      await saveWorkout(w);
+      return renderActive();
+    }
+    const row = e.target.closest('tr[data-set]');
+    if (row) return editSet(w, row.dataset.entry, row.dataset.set, renderActive);
+  };
+}
+async function completeSet(w, entryId) {
+  const d = state.drafts[entryId];
+  const weight = parseFloat(String(d.weight).replace(',', '.'));
+  const reps = parseInt(d.reps, 10);
+  if (!(weight >= 0) || !(reps > 0)) return toast('請輸入重量和次數（徒手動作重量填 0）');
+  const now = Date.now();
+  const prev = lastCompletedAt(w);
+  const entry = w.entries.find((en) => en.id === entryId);
+  entry.sets.push({ id: uid(), weight: round1(weight), unit: state.unit, reps, completedAt: now,
+    restSec: prev ? Math.round((now - prev) / 1000) : null });
+  d.weight = round1(weight); d.reps = reps;
+  await saveWorkout(w);
+  renderActive();
+  toast('已記錄 ✓');
+}
+function editSet(w, entryId, setId, rerender) {
+  const entry = w.entries.find((en) => en.id === entryId);
+  const s = entry.sets.find((x) => x.id === setId);
+  openModal(`<h2>編輯這組</h2>
+    <div class="inputs">
+      <div><div class="stepper-label">重量（${s.unit}）</div><input type="text" inputmode="decimal" id="ew" value="${s.weight}"></div>
+      <div><div class="stepper-label">次數</div><input type="text" inputmode="numeric" id="er" value="${s.reps}"></div></div>
+    <div class="row"><button class="danger" id="edel">刪除這組</button><span class="grow"></span>
+      <button id="ecancel">取消</button><button class="primary" id="esave">儲存</button></div>`, (m) => {
+    $('#ecancel', m).onclick = closeModal;
+    $('#esave', m).onclick = async () => {
+      const weight = parseFloat($('#ew', m).value.replace(',', '.'));
+      const reps = parseInt($('#er', m).value, 10);
+      if (!(weight >= 0) || !(reps > 0)) return toast('數值不正確');
+      s.weight = round1(weight); s.reps = reps;
+      await saveWorkout(w); closeModal(); rerender();
+    };
+    $('#edel', m).onclick = async () => {
+      entry.sets = entry.sets.filter((x) => x.id !== setId);
+      recomputeRests(w);
+      delete state.drafts[entryId];
+      await saveWorkout(w); closeModal(); rerender();
+    };
+  });
+}
+function pickExercise(onPick) {
+  openModal(`<h2>選擇動作</h2>
+    <input type="search" id="q" placeholder="搜尋或輸入新動作名稱" autocomplete="off">
+    <div id="ex-list" style="margin-top:8px"></div>`, (m) => {
+    const q = $('#q', m), list = $('#ex-list', m);
+    const draw = () => {
+      const term = q.value.trim();
+      const items = exercisesByRecent().filter((e) => e.name.toLowerCase().includes(term.toLowerCase()));
+      const exact = state.exercises.some((e) => e.name === term);
+      list.innerHTML = (term && !exact ? `<button class="primary" style="width:100%;margin-bottom:8px" data-new="1">＋ 新增「${esc(term)}」</button>` : '')
+        + (items.length ? items.map((e) => `<a class="list-item" href="javascript:void 0" data-id="${e.id}">${esc(e.name)}<span>›</span></a>`).join('')
+          : (term ? '' : '<p class="muted">還沒有動作，在上面輸入名稱新增。</p>'));
+    };
+    q.oninput = draw;
+    list.onclick = async (e) => {
+      if (e.target.closest('[data-new]')) {
+        const ex = { id: uid(), name: q.value.trim(), createdAt: Date.now() };
+        await saveExercise(ex);
+        closeModal(); return onPick(ex.id);
+      }
+      const a = e.target.closest('[data-id]');
+      if (a) { e.preventDefault(); closeModal(); onPick(a.dataset.id); }
+    };
+    draw();
+  });
+}
+async function finishWorkout(w) {
+  const n = allSets(w).length;
+  if (!n) {
+    if (await confirmBox('這次還沒有記錄任何一組，要放棄這次訓練嗎？', '放棄', true)) {
+      await DB.del('workouts', w.id);
+      state.workouts = state.workouts.filter((x) => x.id !== w.id);
+      route();
+    }
+    return;
+  }
+  if (!(await confirmBox('結束這次訓練？'))) return;
+  w.endedAt = Date.now();
+  await saveWorkout(w);
+  state.drafts = {};
+  const rests = allSets(w).map((s) => s.restSec).filter((r) => r != null);
+  const avgRest = rests.length ? rests.reduce((a, b) => a + b, 0) / rests.length : null;
+  openModal(`<h2>🎉 訓練完成</h2>
+    <div class="stats">
+      <div class="stat"><span class="muted">總時間</span><b>${fmtDur(workoutDuration(w))}</b></div>
+      <div class="stat"><span class="muted">總組數</span><b>${n}</b></div>
+      <div class="stat"><span class="muted">總訓練量</span><b>${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</b></div>
+      <div class="stat"><span class="muted">平均組間休息</span><b>${avgRest == null ? '—' : fmtDur(avgRest)}</b></div>
+    </div>
+    <button class="primary big" style="margin-top:14px" id="ok">好</button>`, (m) => {
+    $('#ok', m).onclick = () => { closeModal(); location.hash = '#/'; route(); };
+  });
+}
+
+// ---------- 歷史 ----------
+function renderHistory() {
+  app.onclick = null; app.oninput = null;
+  const ws = finishedWorkouts();
+  app.innerHTML = `<h1>歷史紀錄</h1>
+    <div class="card">${ws.length ? ws.map((w) => `<a class="list-item" href="#/workout/${w.id}">
+      <div><b>${fmtDate(w.startedAt)}</b> <span class="muted">${fmtTime(w.startedAt)}</span><br>${workoutSummaryLine(w)}</div><span>›</span></a>`).join('')
+      : '<p class="muted">還沒有完成的訓練。</p>'}</div>`;
+}
+function renderWorkoutDetail(id) {
+  const w = state.workouts.find((x) => x.id === id);
+  if (!w) { app.innerHTML = '<p>找不到這筆紀錄。</p><a href="#/history">回歷史紀錄</a>'; return; }
+  app.innerHTML = `<a href="#/history">‹ 歷史紀錄</a>
+    <h1>${fmtDate(w.startedAt)}</h1>
+    <p class="muted">${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
+    ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#/exercise/${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>${setsTable(en, true)}</div>`).join('')}
+    <p class="muted">點任一組可以修改或刪除。</p>
+    <button class="danger" id="del">刪除這次訓練</button>`;
+  app.oninput = null;
+  app.onclick = (e) => {
+    const row = e.target.closest('tr[data-set]');
+    if (row) editSet(w, row.dataset.entry, row.dataset.set, () => renderWorkoutDetail(id));
+  };
+  $('#del').onclick = async () => {
+    if (!(await confirmBox('確定要刪除這次訓練？刪除後無法復原。', '刪除', true))) return;
+    await DB.del('workouts', id);
+    state.workouts = state.workouts.filter((x) => x.id !== id);
+    location.hash = '#/history';
+  };
+}
+
+// ---------- 動作 ----------
+function renderExercises() {
+  app.onclick = null; app.oninput = null;
+  const counts = {};
+  for (const w of state.workouts) for (const en of w.entries) if (en.sets.length) counts[en.exerciseId] = (counts[en.exerciseId] || 0) + 1;
+  const list = [...state.exercises].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+  app.innerHTML = `<h1>動作</h1>
+    <div class="card">${list.length ? list.map((e) => `<a class="list-item" href="#/exercise/${e.id}">
+      <span>${esc(e.name)}</span><span class="muted">${counts[e.id] || 0} 次訓練 ›</span></a>`).join('')
+      : '<p class="muted">開始訓練時新增的動作會出現在這裡。</p>'}</div>`;
+}
+function renderExerciseDetail(id) {
+  const ex = state.exercises.find((e) => e.id === id);
+  if (!ex) { app.innerHTML = '<p>找不到這個動作。</p><a href="#/exercises">回動作列表</a>'; return; }
+  app.onclick = null; app.oninput = null;
+  const sessions = state.workouts
+    .map((w) => ({ w, sets: w.entries.filter((en) => en.exerciseId === id).flatMap((en) => en.sets) }))
+    .filter((x) => x.sets.length)
+    .sort((a, b) => b.w.startedAt - a.w.startedAt);
+  let best = null;
+  for (const { sets } of sessions) for (const s of sets) {
+    const kg = convert(s.weight, s.unit, 'kg');
+    if (!best || kg > best.kg || (kg === best.kg && s.reps > best.s.reps)) best = { kg, s };
+  }
+  app.innerHTML = `<a href="#/exercises">‹ 動作</a>
+    <div class="row between"><h1>${esc(ex.name)}</h1><button class="ghost" id="rename">改名</button></div>
+    ${best ? `<div class="card"><span class="muted">最重紀錄</span><br><b style="font-size:22px">${fmtSet(best.s)}</b>
+      <span class="muted">（${fmtDate(best.s.completedAt)}）</span></div>` : ''}
+    <div class="card">${sessions.length ? sessions.map(({ w, sets }) => `<a class="list-item" href="#/workout/${w.id}">
+      <div><b>${fmtDate(w.startedAt)}</b><br><span class="muted">${sets.map(fmtSet).join('、')}</span></div><span>›</span></a>`).join('')
+      : '<p class="muted">還沒有這個動作的紀錄。</p>'}</div>
+    ${sessions.length ? '' : '<button class="danger" id="del">刪除這個動作</button>'}`;
+  $('#rename').onclick = () => openModal(`<h2>改名</h2><input type="text" id="nn" value="${esc(ex.name)}">
+    <div class="row" style="margin-top:10px"><button class="grow" id="c">取消</button><button class="grow primary" id="s">儲存</button></div>`, (m) => {
+    $('#c', m).onclick = closeModal;
+    $('#s', m).onclick = async () => {
+      const name = $('#nn', m).value.trim();
+      if (!name) return;
+      ex.name = name; await saveExercise(ex); closeModal(); renderExerciseDetail(id);
+    };
+  });
+  const del = $('#del');
+  if (del) del.onclick = async () => {
+    if (!(await confirmBox(`刪除「${ex.name}」？`, '刪除', true))) return;
+    await DB.del('exercises', id);
+    state.exercises = state.exercises.filter((e) => e.id !== id);
+    // 也從進行中的訓練移除尚未記錄的這個動作
+    const w = activeWorkout();
+    if (w && w.entries.some((en) => en.exerciseId === id)) {
+      w.entries = w.entries.filter((en) => en.exerciseId !== id || en.sets.length);
+      await saveWorkout(w);
+    }
+    location.hash = '#/exercises';
+  };
+}
+
+// ---------- 設定 ----------
+async function renderSettings() {
+  app.onclick = null; app.oninput = null;
+  let persisted = null;
+  try { persisted = await navigator.storage?.persisted?.(); } catch { /* 不支援 */ }
+  if (!location.hash.startsWith('#/settings')) return; // 等待期間已切到別頁，不要蓋掉
+  app.innerHTML = `<h1>設定</h1>
+    <div class="card"><b>重量單位</b><p class="muted">新記錄的組會用這個單位；舊紀錄保留當時的單位。</p>
+      <div class="row"><button class="chip ${state.unit === 'kg' ? 'on' : ''}" data-unit="kg">公斤 kg</button>
+      <button class="chip ${state.unit === 'lb' ? 'on' : ''}" data-unit="lb">磅 lb</button></div></div>
+    <div class="card"><b>備份</b><p class="muted">資料只存在這台裝置上。建議定期匯出備份；換裝置時，在新裝置匯入同一個檔案即可。</p>
+      <div class="row"><button class="grow" id="export">匯出備份</button><button class="grow" id="import">匯入備份</button></div>
+      <input type="file" id="file" accept="application/json,.json" hidden></div>
+    <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
+      瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
+    <p class="muted" style="text-align:center">健身紀錄 v0.1</p>`;
+  app.onclick = async (e) => {
+    const u = e.target.closest('[data-unit]');
+    if (u) {
+      state.unit = u.dataset.unit; state.drafts = {};
+      await DB.setSetting('unit', state.unit); renderSettings();
+    }
+  };
+  $('#export').onclick = exportData;
+  $('#import').onclick = () => $('#file').click();
+  $('#file').onchange = (e) => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; };
+}
+function exportData() {
+  const data = { app: 'fitness-tracker', version: 1, exportedAt: new Date().toISOString(),
+    exercises: state.exercises, workouts: state.workouts.filter((w) => w.endedAt) }; // 進行中的訓練不匯出
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+  const d = new Date();
+  const name = `fitness-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+// 匯入：以 id 合併，同一筆資料保留 updatedAt 較新的版本
+async function importData(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { return toast('檔案格式不正確'); }
+  if (data?.app !== 'fitness-tracker' || !Array.isArray(data.exercises) || !Array.isArray(data.workouts)) return toast('這不是本 App 的備份檔');
+  let added = 0, updated = 0;
+  const merge = async (store, list, incoming) => {
+    for (const item of incoming) {
+      if (!item?.id) continue;
+      const cur = list.find((x) => x.id === item.id);
+      if (!cur) { await DB.put(store, item); list.push(item); added++; }
+      else if ((item.updatedAt || 0) > (cur.updatedAt || 0)) {
+        await DB.put(store, item); list[list.indexOf(cur)] = item; updated++;
+      }
+    }
+  };
+  await merge('exercises', state.exercises, data.exercises);
+  await merge('workouts', state.workouts, data.workouts);
+  toast(`匯入完成：新增 ${added} 筆、更新 ${updated} 筆`);
+  renderSettings();
+}
+
+// ---------- 計時顯示（每秒更新，不重畫整頁，避免打斷輸入） ----------
+setInterval(() => {
+  document.querySelectorAll('[data-since]').forEach((el) => { el.textContent = fmtDur((Date.now() - Number(el.dataset.since)) / 1000); });
+}, 1000);
+
+// ---------- 啟動 ----------
+(async () => {
+  await loadAll();
+  route();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch { /* 不支援 */ }
+})();
