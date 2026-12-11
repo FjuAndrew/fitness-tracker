@@ -82,3 +82,5 @@ input.wheel-value { display: block; width: 100%; text-align: center; font-size: 
 .plan-line { color: var(--accent); font-size: 14px; margin: 2px 0 4px; }
 .sets tr.pending td { color: var(--muted); opacity: .7; }
 .plan-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.up { color: var(--accent); font-weight: 700; }
+.down { color: #f59e0b; font-weight: 700; }

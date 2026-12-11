@@ -194,16 +194,32 @@ function renderHome() {
 }
 
 // ---------- 訓練中 ----------
+// 和目標比較：比目標重顯示 ↑、比目標輕顯示 ↓
+function vsPlan(p, s) {
+  if (!p) return '';
+  const diff = convert(s.weight, s.unit, 'kg') - convert(p.weight, p.unit, 'kg');
+  if (Math.abs(diff) < 0.05) return '';
+  return diff > 0 ? ' <span class="up">↑</span>' : ' <span class="down">↓</span>';
+}
+const planText = (p) => `🎯 目標 ${p.sets} 組 × ${fmtNum(p.weight)} ${p.unit} × ${p.reps} 下`;
+// 輸入框變動時，即時更新還沒做的組
+function updatePending(entryId) {
+  const d = state.drafts[entryId];
+  document.querySelectorAll(`[data-pw="${entryId}"]`).forEach((td) => { td.textContent = `${d.weight} ${state.unit}`; });
+  document.querySelectorAll(`[data-pr="${entryId}"]`).forEach((td) => { td.textContent = d.reps; });
+}
 function setsTable(entry, editable) {
   // 進行中的訓練才顯示還沒做的目標組
   const p = editable && activeWorkout()?.entries.includes(entry) ? entry.plan : null;
   const pending = p ? Math.max(0, p.sets - entry.sets.length) : 0;
   if (!entry.sets.length && !pending) return '';
+  // 還沒做的組跟著目前輸入框的數值走：第一組調整重量後，後面的組自動沿用
+  const d = pending ? state.drafts[entry.id] : null;
   const pendRows = Array.from({ length: pending }, (_, k) => `<tr class="pending"><td>${entry.sets.length + k + 1}</td>
-    <td>${fmtNum(p.weight)} ${p.unit}</td><td>${p.reps}</td><td colspan="2">${k === 0 ? '▶ 下一組' : '待完成'}</td></tr>`).join('');
+    <td data-pw="${entry.id}">${esc(d?.weight ?? '')} ${state.unit}</td><td data-pr="${entry.id}">${esc(d?.reps ?? '')}</td><td colspan="2">${k === 0 ? '▶ 下一組' : '待完成'}</td></tr>`).join('');
   return `<table class="sets"><tr><th>#</th><th>重量</th><th>次數</th><th>組間休息</th><th>時間</th></tr>
     ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}">
-      <td>${i + 1}</td><td>${fmtNum(s.weight)} ${s.unit}</td><td>${s.reps}</td>
+      <td>${i + 1}</td><td>${fmtNum(s.weight)} ${s.unit}${vsPlan(entry.plan, s)}</td><td>${s.reps}</td>
       <td>${s.restSec == null ? '—' : fmtDur(s.restSec)}</td><td class="muted">${fmtTime(s.completedAt)}</td></tr>`).join('')}
     ${pendRows}
   </table>`;
@@ -264,6 +280,7 @@ function bindWheels() {
         // 手動輸入的非整格數值（例如 62.3），只要使用者沒有真的滑到別格就保留
         if (snap(parseFloat(d.weight) || 0) === v) return;
         d.weight = v;
+        updatePending(entryId);
         $(`input[data-field="weight"][data-entry="${entryId}"]`).value = v;
       });
     }, { passive: true });
@@ -271,6 +288,7 @@ function bindWheels() {
       const sp = e.target.closest('span[data-v]');
       if (!sp) return;
       state.drafts[entryId].weight = Number(sp.dataset.v);
+      updatePending(entryId);
       $(`input[data-field="weight"][data-entry="${entryId}"]`).value = sp.dataset.v;
       scrollWheelTo(entryId, sp.dataset.v, true);
     });
@@ -294,7 +312,7 @@ function renderActive() {
         <div class="row between"><b>${esc(exName(en.exerciseId))}</b>
           <span>${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}
           <button class="ghost" data-edit-plan="${en.id}">${p ? '修改目標' : '設定目標'}</button></span></div>
-        ${p ? `<div class="plan-line">🎯 目標 ${p.sets} 組 × ${fmtNum(p.weight)} ${p.unit} × ${p.reps} 下 · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ' ✅' : ''}</div>` : ''}
+        ${p ? `<div class="plan-line">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ' ✅' : ''}</div>` : ''}
         <div class="muted">上次${prev ? `（${fmtDate(prev.workout.startedAt)}）：${prev.sets.map(fmtSet).join('、')}` : '：無紀錄'}</div>
         ${setsTable(en, true)}
         ${weightWheel(en.id, d.weight)}
@@ -320,7 +338,7 @@ function renderActive() {
   bindWheels();
   app.oninput = (e) => {
     const f = e.target.dataset.field;
-    if (f) state.drafts[e.target.dataset.entry][f] = e.target.value;
+    if (f) { state.drafts[e.target.dataset.entry][f] = e.target.value; updatePending(e.target.dataset.entry); }
   };
   // 直接輸入重量後，滾輪跟著移到最接近的格子
   app.onchange = (e) => {
@@ -335,6 +353,7 @@ function renderActive() {
       const inc = kind === 'weight' ? stepNow() : 1;
       const cur = parseFloat(d[kind]) || 0;
       d[kind] = Math.max(0, round1(cur + inc * Number(dir)));
+      updatePending(entry);
       $(`input[data-field="${kind}"][data-entry="${entry}"]`).value = d[kind];
       return;
     }
@@ -542,7 +561,8 @@ function renderWorkoutDetail(id) {
     <h1>${fmtDate(w.startedAt)}</h1>
     <button class="chip" id="loc">📍 ${w.locationId ? esc(locName(w.locationId)) : '未指定地點'} ›</button>
     <p class="muted">${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
-    ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>${setsTable(en, true)}</div>`).join('')}
+    ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>
+      ${en.plan ? `<div class="plan-line">${planText(en.plan)} · 實際 ${en.sets.length} 組</div>` : ''}${setsTable(en, true)}</div>`).join('')}
     <p class="muted">點任一組可以修改或刪除。</p>
     <button class="danger" id="del">刪除這次訓練</button>`;
   app.oninput = null; app.onchange = null;
