@@ -32,6 +32,7 @@ const fmtSet = (s) => `${fmtNum(s.weight)}${s.unit}×${s.reps}`;
 // ---------- 狀態 ----------
 const state = {
   unit: 'kg',
+  step: { kg: 2.5, lb: 5 }, // 重量滾輪每格的間距
   exercises: [],        // 全部動作
   locations: [],        // 全部健身地點
   workouts: [],         // 全部訓練（含進行中）
@@ -44,6 +45,7 @@ const finishedWorkouts = () => state.workouts.filter((w) => w.endedAt).sort((a, 
 
 async function loadAll() {
   state.unit = await DB.getSetting('unit', 'kg');
+  state.step = await DB.getSetting('step', { kg: 2.5, lb: 5 });
   state.exercises = await DB.getAll('exercises');
   state.locations = await DB.getAll('locations');
   state.workouts = await DB.getAll('workouts');
@@ -172,7 +174,7 @@ function workoutSummaryLine(w) {
   return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}<br><span class="muted">${esc(names.join('、'))}</span>`;
 }
 function renderHome() {
-  app.onclick = null; app.oninput = null;
+  app.onclick = null; app.oninput = null; app.onchange = null;
   const recent = finishedWorkouts().slice(0, 5);
   app.innerHTML = `
     <h1>健身紀錄</h1>
@@ -206,6 +208,68 @@ function stepper(kind, entryId, value, unitLabel) {
     <input type="text" inputmode="${mode}" data-field="${kind}" data-entry="${entryId}" value="${esc(value)}">
     <button data-step="${kind}" data-dir="1" data-entry="${entryId}">+</button></div></div>`;
 }
+// ---------- 重量滾輪 ----------
+const WHEEL_ITEM = 56; // 每格寬度（px），要和 CSS 的 .wheel span 一致
+const WHEEL_MAX = { kg: 300, lb: 660 };
+const stepNow = () => state.step[state.unit];
+const snap = (v) => round1(Math.round(v / stepNow()) * stepNow());
+function weightWheel(entryId, value) {
+  const step = stepNow();
+  const n = Math.round(WHEEL_MAX[state.unit] / step);
+  let items = '';
+  for (let i = 0; i <= n; i++) {
+    const v = round1(i * step);
+    items += `<span data-v="${v}" class="${Number.isInteger(v / (step * 4)) ? 'major' : ''}">${fmtNum(v)}</span>`;
+  }
+  return `<div class="wheel-head"><span class="stepper-label">重量（${state.unit}）<span class="muted"> · 左右滑動，點數字可直接輸入</span></span></div>
+    <input type="text" inputmode="decimal" class="wheel-value" data-field="weight" data-entry="${entryId}" value="${esc(value)}">
+    <div class="wheel" data-wheel="${entryId}">${items}</div>`;
+}
+// 把滾輪捲到某個重量（不觸發改值）
+function scrollWheelTo(entryId, value, smooth) {
+  const el = $(`[data-wheel="${entryId}"]`);
+  if (!el) return;
+  const idx = Math.round((parseFloat(value) || 0) / stepNow());
+  // 程式捲動途中經過的格子不算使用者選的，捲到目標前都忽略
+  el._lock = idx;
+  clearTimeout(el._lockTimer);
+  el._lockTimer = setTimeout(() => { el._lock = null; }, 1200);
+  el.scrollTo({ left: idx * WHEEL_ITEM, behavior: smooth ? 'smooth' : 'auto' });
+  markWheel(el, idx);
+}
+function markWheel(el, idx) {
+  el.querySelector('span.on')?.classList.remove('on');
+  el.children[idx]?.classList.add('on');
+}
+function bindWheels() {
+  document.querySelectorAll('[data-wheel]').forEach((el) => {
+    const entryId = el.dataset.wheel;
+    scrollWheelTo(entryId, state.drafts[entryId].weight, false);
+    let raf = 0;
+    el.addEventListener('scroll', () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const idx = Math.max(0, Math.min(el.children.length - 1, Math.round(el.scrollLeft / WHEEL_ITEM)));
+        markWheel(el, idx);
+        if (el._lock != null) { if (idx === el._lock) el._lock = null; return; }
+        const v = round1(idx * stepNow());
+        const d = state.drafts[entryId];
+        // 手動輸入的非整格數值（例如 62.3），只要使用者沒有真的滑到別格就保留
+        if (snap(parseFloat(d.weight) || 0) === v) return;
+        d.weight = v;
+        $(`input[data-field="weight"][data-entry="${entryId}"]`).value = v;
+      });
+    }, { passive: true });
+    el.addEventListener('click', (e) => {
+      const sp = e.target.closest('span[data-v]');
+      if (!sp) return;
+      state.drafts[entryId].weight = Number(sp.dataset.v);
+      $(`input[data-field="weight"][data-entry="${entryId}"]`).value = sp.dataset.v;
+      scrollWheelTo(entryId, sp.dataset.v, true);
+    });
+  });
+}
+
 function renderActive() {
   const w = activeWorkout();
   const last = lastCompletedAt(w);
@@ -222,7 +286,8 @@ function renderActive() {
           ${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}</div>
         <div class="muted">上次${prev ? `（${fmtDate(prev.workout.startedAt)}）：${prev.sets.map(fmtSet).join('、')}` : '：無紀錄'}</div>
         ${setsTable(en, true)}
-        <div class="inputs">${stepper('weight', en.id, d.weight, state.unit)}${stepper('reps', en.id, d.reps)}</div>
+        ${weightWheel(en.id, d.weight)}
+        <div class="inputs">${stepper('reps', en.id, d.reps)}</div>
         <button class="primary big" data-complete="${en.id}">✓ 完成第 ${en.sets.length + 1} 組</button>
       </div>`;
     }).join('')}
@@ -239,9 +304,14 @@ function renderActive() {
     w.locationId = locationId; await saveWorkout(w); renderActive();
   });
 
+  bindWheels();
   app.oninput = (e) => {
     const f = e.target.dataset.field;
     if (f) state.drafts[e.target.dataset.entry][f] = e.target.value;
+  };
+  // 直接輸入重量後，滾輪跟著移到最接近的格子
+  app.onchange = (e) => {
+    if (e.target.dataset.field === 'weight') scrollWheelTo(e.target.dataset.entry, e.target.value, true);
   };
   app.onclick = async (e) => {
     const step = e.target.closest('[data-step]');
@@ -249,7 +319,7 @@ function renderActive() {
       const { entry, dir } = step.dataset;
       const kind = step.dataset.step;
       const d = state.drafts[entry];
-      const inc = kind === 'weight' ? (state.unit === 'kg' ? 2.5 : 5) : 1;
+      const inc = kind === 'weight' ? stepNow() : 1;
       const cur = parseFloat(d[kind]) || 0;
       d[kind] = Math.max(0, round1(cur + inc * Number(dir)));
       $(`input[data-field="${kind}"][data-entry="${entry}"]`).value = d[kind];
@@ -397,7 +467,7 @@ async function finishWorkout(w) {
 
 // ---------- 歷史 ----------
 function renderHistory() {
-  app.onclick = null; app.oninput = null;
+  app.onclick = null; app.oninput = null; app.onchange = null;
   const ws = finishedWorkouts();
   app.innerHTML = `<h1>歷史紀錄</h1>
     <div class="card">${ws.length ? ws.map((w) => `<a class="list-item" href="#workout-${w.id}">
@@ -414,7 +484,7 @@ function renderWorkoutDetail(id) {
     ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>${setsTable(en, true)}</div>`).join('')}
     <p class="muted">點任一組可以修改或刪除。</p>
     <button class="danger" id="del">刪除這次訓練</button>`;
-  app.oninput = null;
+  app.oninput = null; app.onchange = null;
   app.onclick = (e) => {
     const row = e.target.closest('tr[data-set]');
     if (row) editSet(w, row.dataset.entry, row.dataset.set, () => renderWorkoutDetail(id));
@@ -432,7 +502,7 @@ function renderWorkoutDetail(id) {
 
 // ---------- 動作 ----------
 function renderExercises() {
-  app.onclick = null; app.oninput = null;
+  app.onclick = null; app.oninput = null; app.onchange = null;
   const counts = {};
   for (const w of state.workouts) for (const en of w.entries) if (en.sets.length) counts[en.exerciseId] = (counts[en.exerciseId] || 0) + 1;
   const list = [...state.exercises].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
@@ -444,7 +514,7 @@ function renderExercises() {
 function renderExerciseDetail(id) {
   const ex = state.exercises.find((e) => e.id === id);
   if (!ex) { app.innerHTML = '<p>找不到這個動作。</p><a href="#exercises">回動作列表</a>'; return; }
-  app.onclick = null; app.oninput = null;
+  app.onclick = null; app.oninput = null; app.onchange = null;
   const sessions = state.workouts
     .map((w) => ({ w, sets: w.entries.filter((en) => en.exerciseId === id).flatMap((en) => en.sets) }))
     .filter((x) => x.sets.length)
@@ -488,14 +558,16 @@ function renderExerciseDetail(id) {
 
 // ---------- 設定 ----------
 async function renderSettings() {
-  app.onclick = null; app.oninput = null;
+  app.onclick = null; app.oninput = null; app.onchange = null;
   let persisted = null;
   try { persisted = await navigator.storage?.persisted?.(); } catch { /* 不支援 */ }
   if (!location.hash.startsWith('#prefs')) return; // 等待期間已切到別頁，不要蓋掉
   app.innerHTML = `<h1>設定</h1>
     <div class="card"><b>重量單位</b><p class="muted">新記錄的組會用這個單位；舊紀錄保留當時的單位。</p>
       <div class="row"><button class="chip ${state.unit === 'kg' ? 'on' : ''}" data-unit="kg">公斤 kg</button>
-      <button class="chip ${state.unit === 'lb' ? 'on' : ''}" data-unit="lb">磅 lb</button></div></div>
+      <button class="chip ${state.unit === 'lb' ? 'on' : ''}" data-unit="lb">磅 lb</button></div>
+      <p class="muted" style="margin-top:14px">重量滾輪每格間距（${state.unit}）</p>
+      <div class="row">${(state.unit === 'kg' ? [0.5, 1, 2.5, 5] : [1, 2.5, 5, 10]).map((v) => `<button class="chip ${stepNow() === v ? 'on' : ''}" data-wstep="${v}">${v}</button>`).join('')}</div></div>
     <div class="card"><b>健身地點</b>
       ${state.locations.length ? [...state.locations].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')).map((l) => {
         const n = state.workouts.filter((w) => w.endedAt && w.locationId === l.id).length;
@@ -507,12 +579,18 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.2</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v0.3</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
       state.unit = u.dataset.unit; state.drafts = {};
       await DB.setSetting('unit', state.unit); renderSettings();
+      return;
+    }
+    const ws = e.target.closest('[data-wstep]');
+    if (ws) {
+      state.step = { ...state.step, [state.unit]: Number(ws.dataset.wstep) };
+      await DB.setSetting('step', state.step); renderSettings();
       return;
     }
     const rn = e.target.closest('[data-rename-loc]');
