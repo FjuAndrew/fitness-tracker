@@ -609,10 +609,24 @@ function renderExerciseDetail(id) {
     <div class="row between"><h1>${esc(ex.name)}</h1><button class="ghost" id="rename">改名</button></div>
     ${best ? `<div class="card"><span class="muted">最重紀錄</span><br><b style="font-size:22px">${fmtSet(best.s)}</b>
       <span class="muted">（${fmtDate(best.s.completedAt)}）</span></div>` : ''}
+    ${sessions.length ? `<div class="card"><b>重量趨勢</b><span class="muted">（每次訓練最重的一組，${state.unit}）</span>
+      <div class="fig" id="trend"><svg></svg><div class="tip" hidden></div></div>
+      ${sessions.length < 2 ? '<p class="muted">再多練幾次，就會看到趨勢線。</p>' : ''}</div>` : ''}
     <div class="card">${sessions.length ? sessions.map(({ w, sets }) => `<a class="list-item" href="#workout-${w.id}">
       <div><b>${fmtDate(w.startedAt)}</b><br><span class="muted">${sets.map(fmtSet).join('、')}</span></div><span>›</span></a>`).join('')
       : '<p class="muted">還沒有這個動作的紀錄。</p>'}</div>
     ${sessions.length ? '' : '<button class="danger" id="del">刪除這個動作</button>'}`;
+  if (sessions.length) {
+    // 每次訓練取最重的一組（同重量取次數多的），換算成目前單位
+    const pts = sessions.map(({ w, sets }) => {
+      const top = sets.reduce((a, b) => {
+        const ka = convert(a.weight, a.unit, 'kg'), kb = convert(b.weight, b.unit, 'kg');
+        return kb > ka || (kb === ka && b.reps > a.reps) ? b : a;
+      });
+      return { t: w.startedAt, v: round1(convert(top.weight, top.unit, state.unit)), set: top };
+    }).reverse();
+    drawTrend($('#trend'), pts);
+  }
   $('#rename').onclick = () => openModal(`<h2>改名</h2><input type="text" id="nn" value="${esc(ex.name)}">
     <div class="row" style="margin-top:10px"><button class="grow" id="c">取消</button><button class="grow primary" id="s">儲存</button></div>`, (m) => {
     $('#c', m).onclick = closeModal;
@@ -635,6 +649,71 @@ function renderExerciseDetail(id) {
     }
     location.hash = '#exercises';
   };
+}
+
+// ---------- 重量趨勢圖 ----------
+function niceStep(range) {
+  for (const s of [0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100]) if (range / s <= 4) return s;
+  return 200;
+}
+function drawTrend(fig, pts) {
+  const svg = fig.querySelector('svg'), tip = fig.querySelector('.tip');
+  const shortDate = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const draw = () => {
+    const W = fig.clientWidth, H = fig.clientHeight;
+    if (!W) return;
+    const m = { l: 40, r: 16, t: 22, b: 26 };
+    let lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v));
+    if (hi - lo < 1) { lo -= 2.5; hi += 2.5; }
+    const step = niceStep(hi - lo);
+    lo = Math.max(0, Math.floor(lo / step) * step); hi = Math.ceil(hi / step) * step;
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+    const x = (t) => (t1 === t0 ? (m.l + W - m.r) / 2 : m.l + ((t - t0) / (t1 - t0)) * (W - m.l - m.r));
+    const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
+    let g = '';
+    for (let v = lo; v <= hi + 1e-9; v += step) {
+      g += `<line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/>
+        <text class="ax" x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtNum(round1(v))}</text>`;
+    }
+    g += `<text class="ax" x="${x(t0)}" y="${H - 6}" text-anchor="${t1 === t0 ? 'middle' : 'start'}">${shortDate(t0)}</text>`;
+    if (t1 !== t0) g += `<text class="ax" x="${x(t1)}" y="${H - 6}" text-anchor="end">${shortDate(t1)}</text>`;
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+    g += `<path class="line" d="${path}"/>`;
+    g += pts.map((p, i) => `<circle class="dot" data-i="${i}" cx="${x(p.t)}" cy="${y(p.v)}" r="4.5"/>`).join('');
+    const last = pts[pts.length - 1];
+    // 最後一點標數值：點太靠上就放到點下方，避免被切掉
+    const ly = y(last.v) - 12 < 12 ? y(last.v) + 22 : y(last.v) - 12;
+    g += `<text class="lbl" x="${t1 === t0 ? x(last.t) : x(last.t) - 8}" y="${ly}" text-anchor="${t1 === t0 ? 'middle' : 'end'}">${fmtNum(last.v)}</text>`;
+    g += `<line class="cross" id="cross" y1="${m.t}" y2="${H - m.b}" style="display:none"/>`;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = g;
+    svg._x = x; svg._y = y;
+  };
+  const show = (e) => {
+    const r = svg.getBoundingClientRect();
+    const px = e.clientX - r.left;
+    let best = 0;
+    pts.forEach((p, i) => { if (Math.abs(svg._x(p.t) - px) < Math.abs(svg._x(pts[best].t) - px)) best = i; });
+    const p = pts[best], cx = svg._x(p.t), cy = svg._y(p.v);
+    svg.querySelectorAll('.dot.on').forEach((d) => d.classList.remove('on'));
+    svg.querySelector(`.dot[data-i="${best}"]`)?.classList.add('on');
+    const cross = svg.querySelector('#cross');
+    cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
+    tip.textContent = '';
+    const b = document.createElement('b'); b.textContent = `${fmtNum(p.v)} ${state.unit} × ${p.set.reps}`;
+    tip.append(fmtDate(p.t), document.createElement('br'), b);
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    tip.style.left = `${Math.max(0, Math.min(r.width - tw, cx - tw / 2))}px`;
+    tip.style.top = `${Math.max(0, cy - tip.offsetHeight - 14)}px`;
+  };
+  const hide = () => { tip.hidden = true; const c = svg.querySelector('#cross'); if (c) c.style.display = 'none'; svg.querySelectorAll('.dot.on').forEach((d) => d.classList.remove('on')); };
+  svg.addEventListener('pointermove', show);
+  svg.addEventListener('pointerdown', show);
+  svg.addEventListener('pointerleave', hide);
+  const ro = new ResizeObserver(draw);
+  ro.observe(fig);
+  draw();
 }
 
 // ---------- 設定 ----------
@@ -660,7 +739,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.4</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v0.5</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
