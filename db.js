@@ -12,6 +12,7 @@ const DB = (() => {
   function open() {
     if (dbp) return dbp;
     dbp = new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') return reject(new Error('no indexedDB'));
       const req = indexedDB.open(NAME, VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
@@ -42,12 +43,25 @@ const DB = (() => {
 
   const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
+  // 瀏覽器不給用 IndexedDB 時（例如某些內嵌預覽），改存在記憶體，關掉頁面就會消失
+  const mem = { exercises: new Map(), workouts: new Map(), settings: new Map() };
+  const memKey = { exercises: 'id', workouts: 'id', settings: 'key' };
+  let memoryMode = false;
+  async function run(store, mode, idbFn, memFn) {
+    if (!memoryMode) {
+      try { return await tx(store, mode, idbFn); } catch (e) { console.warn('IndexedDB 無法使用，改用記憶體', e); memoryMode = true; }
+    }
+    return memFn(mem[store]);
+  }
+  const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
+
   return {
-    getAll: (store) => tx(store, 'readonly', (s) => req2p(s.getAll())),
-    get: (store, key) => tx(store, 'readonly', (s) => req2p(s.get(key))),
-    put: (store, obj) => tx(store, 'readwrite', (s) => req2p(s.put(obj))),
-    del: (store, key) => tx(store, 'readwrite', (s) => req2p(s.delete(key))),
-    clear: (store) => tx(store, 'readwrite', (s) => req2p(s.clear())),
+    get memoryMode() { return memoryMode; },
+    getAll: (store) => run(store, 'readonly', (s) => req2p(s.getAll()), (m) => [...m.values()].map(clone)),
+    get: (store, key) => run(store, 'readonly', (s) => req2p(s.get(key)), (m) => clone(m.get(key))),
+    put: (store, obj) => run(store, 'readwrite', (s) => req2p(s.put(obj)), (m) => { m.set(obj[memKey[store]], clone(obj)); }),
+    del: (store, key) => run(store, 'readwrite', (s) => req2p(s.delete(key)), (m) => { m.delete(key); }),
+    clear: (store) => run(store, 'readwrite', (s) => req2p(s.clear()), (m) => { m.clear(); }),
     async getSetting(key, fallback) {
       const r = await this.get('settings', key);
       return r ? r.value : fallback;
