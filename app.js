@@ -33,9 +33,11 @@ const fmtSet = (s) => `${fmtNum(s.weight)}${s.unit}×${s.reps}`;
 const state = {
   unit: 'kg',
   exercises: [],        // 全部動作
+  locations: [],        // 全部健身地點
   workouts: [],         // 全部訓練（含進行中）
   drafts: {},           // 每個動作目前輸入框裡的重量/次數 { entryId: { weight, reps } }
 };
+const locName = (id) => (id ? state.locations.find((l) => l.id === id)?.name ?? '（已刪除的地點）' : '');
 const exName = (id) => state.exercises.find((e) => e.id === id)?.name ?? '（已刪除的動作）';
 const activeWorkout = () => state.workouts.find((w) => !w.endedAt) || null;
 const finishedWorkouts = () => state.workouts.filter((w) => w.endedAt).sort((a, b) => b.startedAt - a.startedAt);
@@ -43,6 +45,7 @@ const finishedWorkouts = () => state.workouts.filter((w) => w.endedAt).sort((a, 
 async function loadAll() {
   state.unit = await DB.getSetting('unit', 'kg');
   state.exercises = await DB.getAll('exercises');
+  state.locations = await DB.getAll('locations');
   state.workouts = await DB.getAll('workouts');
 }
 async function saveWorkout(w) {
@@ -50,6 +53,12 @@ async function saveWorkout(w) {
   await DB.put('workouts', w);
   const i = state.workouts.findIndex((x) => x.id === w.id);
   if (i >= 0) state.workouts[i] = w; else state.workouts.push(w);
+}
+async function saveLocation(l) {
+  l.updatedAt = Date.now();
+  await DB.put('locations', l);
+  const i = state.locations.findIndex((x) => x.id === l.id);
+  if (i >= 0) state.locations[i] = l; else state.locations.push(l);
 }
 async function saveExercise(e) {
   e.updatedAt = Date.now();
@@ -159,7 +168,8 @@ window.addEventListener('hashchange', route);
 // ---------- 首頁 ----------
 function workoutSummaryLine(w) {
   const names = [...new Set(w.entries.filter((en) => en.sets.length).map((en) => exName(en.exerciseId)))];
-  return `${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}<br><span class="muted">${esc(names.join('、'))}</span>`;
+  const loc = w.locationId ? `📍${esc(locName(w.locationId))} · ` : '';
+  return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}<br><span class="muted">${esc(names.join('、'))}</span>`;
 }
 function renderHome() {
   app.onclick = null; app.oninput = null;
@@ -174,10 +184,10 @@ function renderHome() {
       : '<p class="muted">還沒有紀錄，按上面的按鈕開始第一次訓練吧。</p>'}</div>`;
   const seed = $('#seed');
   if (seed) seed.onclick = async () => { await loadSampleData(); route(); };
-  $('#start').onclick = async () => {
-    await saveWorkout({ id: uid(), startedAt: Date.now(), endedAt: null, note: '', entries: [] });
+  $('#start').onclick = () => pickLocation(undefined, async (locationId) => {
+    await saveWorkout({ id: uid(), startedAt: Date.now(), endedAt: null, locationId, note: '', entries: [] });
     route();
-  };
+  });
 }
 
 // ---------- 訓練中 ----------
@@ -202,6 +212,7 @@ function renderActive() {
   app.innerHTML = `
     <div class="row between"><h1>訓練中 <span class="muted" data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></h1>
       <button class="primary" id="finish">結束</button></div>
+    <button class="chip" id="loc" style="margin:-6px 0 12px">📍 ${w.locationId ? esc(locName(w.locationId)) : '未指定地點'} ›</button>
     ${last ? `<div class="rest-banner"><span>距上一組完成</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>` : ''}
     ${w.entries.map((en) => {
       const d = draftFor(w, en);
@@ -224,6 +235,9 @@ function renderActive() {
     window.scrollTo(0, document.body.scrollHeight);
   });
   $('#finish').onclick = () => finishWorkout(w);
+  $('#loc').onclick = () => pickLocation(w.locationId || null, async (locationId) => {
+    w.locationId = locationId; await saveWorkout(w); renderActive();
+  });
 
   app.oninput = (e) => {
     const f = e.target.dataset.field;
@@ -319,6 +333,40 @@ function pickExercise(onPick) {
     draw();
   });
 }
+// 地點依最近使用排序
+function locationsByRecent() {
+  const lastUsed = {};
+  for (const w of state.workouts) if (w.locationId) lastUsed[w.locationId] = Math.max(lastUsed[w.locationId] || 0, w.startedAt);
+  return [...state.locations].sort((a, b) => (lastUsed[b.id] || 0) - (lastUsed[a.id] || 0) || a.name.localeCompare(b.name, 'zh-Hant'));
+}
+// current：undefined = 開始新訓練；null 或 id = 修改既有訓練的地點
+function pickLocation(current, onPick) {
+  const isNew = current === undefined;
+  openModal(`<h2>${isNew ? '在哪裡練？' : '修改地點'}</h2>
+    <div id="loc-list"></div>
+    <div class="row" style="margin-top:10px"><input type="text" id="newloc" placeholder="新增地點，例如：公司附近健身房" autocomplete="off">
+      <button class="primary" id="addloc" style="flex:none;white-space:nowrap">新增</button></div>
+    <button class="ghost" style="width:100%;margin-top:8px" data-loc="">${isNew ? '不指定地點，直接開始' : '不指定地點'}</button>`, (m) => {
+    $('#loc-list', m).innerHTML = locationsByRecent().map((l) => `<a class="list-item" href="javascript:void 0" data-loc="${l.id}">
+      <span>📍 ${esc(l.name)}</span><span class="muted">${l.id === current ? '目前 ✓' : '›'}</span></a>`).join('')
+      || '<p class="muted">還沒有地點，在下面輸入名稱新增。</p>';
+    const add = async () => {
+      const name = $('#newloc', m).value.trim();
+      if (!name) return toast('請輸入地點名稱');
+      let l = state.locations.find((x) => x.name === name);
+      if (!l) { l = { id: uid(), name, createdAt: Date.now() }; await saveLocation(l); }
+      closeModal(); onPick(l.id);
+    };
+    $('#addloc', m).onclick = add;
+    $('#newloc', m).onkeydown = (e) => { if (e.key === 'Enter') add(); };
+    m.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-loc]');
+      if (!a) return;
+      e.preventDefault(); closeModal(); onPick(a.dataset.loc || null);
+    });
+  });
+}
+
 async function finishWorkout(w) {
   const n = allSets(w).length;
   if (!n) {
@@ -361,6 +409,7 @@ function renderWorkoutDetail(id) {
   if (!w) { app.innerHTML = '<p>找不到這筆紀錄。</p><a href="#history">回歷史紀錄</a>'; return; }
   app.innerHTML = `<a href="#history">‹ 歷史紀錄</a>
     <h1>${fmtDate(w.startedAt)}</h1>
+    <button class="chip" id="loc">📍 ${w.locationId ? esc(locName(w.locationId)) : '未指定地點'} ›</button>
     <p class="muted">${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
     ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>${setsTable(en, true)}</div>`).join('')}
     <p class="muted">點任一組可以修改或刪除。</p>
@@ -370,6 +419,9 @@ function renderWorkoutDetail(id) {
     const row = e.target.closest('tr[data-set]');
     if (row) editSet(w, row.dataset.entry, row.dataset.set, () => renderWorkoutDetail(id));
   };
+  $('#loc').onclick = () => pickLocation(w.locationId || null, async (locationId) => {
+    w.locationId = locationId; await saveWorkout(w); renderWorkoutDetail(id);
+  });
   $('#del').onclick = async () => {
     if (!(await confirmBox('確定要刪除這次訓練？刪除後無法復原。', '刪除', true))) return;
     await DB.del('workouts', id);
@@ -444,17 +496,45 @@ async function renderSettings() {
     <div class="card"><b>重量單位</b><p class="muted">新記錄的組會用這個單位；舊紀錄保留當時的單位。</p>
       <div class="row"><button class="chip ${state.unit === 'kg' ? 'on' : ''}" data-unit="kg">公斤 kg</button>
       <button class="chip ${state.unit === 'lb' ? 'on' : ''}" data-unit="lb">磅 lb</button></div></div>
+    <div class="card"><b>健身地點</b>
+      ${state.locations.length ? [...state.locations].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')).map((l) => {
+        const n = state.workouts.filter((w) => w.endedAt && w.locationId === l.id).length;
+        return `<div class="list-item"><span>📍 ${esc(l.name)} <span class="muted">${n} 次訓練</span></span>
+          <span><button class="ghost" data-rename-loc="${l.id}">改名</button>${n || state.workouts.some((w) => w.locationId === l.id) ? '' : `<button class="ghost" style="color:var(--danger)" data-del-loc="${l.id}">刪除</button>`}</span></div>`;
+      }).join('') : '<p class="muted">開始訓練時新增的地點會出現在這裡。</p>'}</div>
     <div class="card"><b>備份</b><p class="muted">資料只存在這台裝置上。建議定期匯出備份；換裝置時，在新裝置匯入同一個檔案即可。</p>
       <div class="row"><button class="grow" id="export">匯出備份</button><button class="grow" id="import">匯入備份</button></div>
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.1</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v0.2</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
       state.unit = u.dataset.unit; state.drafts = {};
       await DB.setSetting('unit', state.unit); renderSettings();
+      return;
+    }
+    const rn = e.target.closest('[data-rename-loc]');
+    if (rn) {
+      const l = state.locations.find((x) => x.id === rn.dataset.renameLoc);
+      return openModal(`<h2>地點改名</h2><input type="text" id="nn" value="${esc(l.name)}">
+        <div class="row" style="margin-top:10px"><button class="grow" id="c">取消</button><button class="grow primary" id="s">儲存</button></div>`, (m) => {
+        $('#c', m).onclick = closeModal;
+        $('#s', m).onclick = async () => {
+          const name = $('#nn', m).value.trim();
+          if (!name) return;
+          l.name = name; await saveLocation(l); closeModal(); renderSettings();
+        };
+      });
+    }
+    const dl = e.target.closest('[data-del-loc]');
+    if (dl) {
+      const l = state.locations.find((x) => x.id === dl.dataset.delLoc);
+      if (!(await confirmBox(`刪除地點「${l.name}」？`, '刪除', true))) return;
+      await DB.del('locations', l.id);
+      state.locations = state.locations.filter((x) => x.id !== l.id);
+      renderSettings();
     }
   };
   $('#export').onclick = exportData;
@@ -463,8 +543,8 @@ async function renderSettings() {
 }
 function exportData() {
   if (window.DEMO) return toast('測試版無法下載檔案，正式版才能匯出');
-  const data = { app: 'fitness-tracker', version: 1, exportedAt: new Date().toISOString(),
-    exercises: state.exercises, workouts: state.workouts.filter((w) => w.endedAt) }; // 進行中的訓練不匯出
+  const data = { app: 'fitness-tracker', version: 2, exportedAt: new Date().toISOString(),
+    exercises: state.exercises, locations: state.locations, workouts: state.workouts.filter((w) => w.endedAt) }; // 進行中的訓練不匯出
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   const d = new Date();
   const name = `fitness-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
@@ -490,6 +570,7 @@ async function importData(file) {
     }
   };
   await merge('exercises', state.exercises, data.exercises);
+  if (Array.isArray(data.locations)) await merge('locations', state.locations, data.locations);
   await merge('workouts', state.workouts, data.workouts);
   toast(`匯入完成：新增 ${added} 筆、更新 ${updated} 筆`);
   renderSettings();
@@ -500,6 +581,8 @@ async function loadSampleData() {
   const names = ['臥推', '深蹲', '槓鈴划船', '肩推', '硬舉', '引體向上'];
   const ex = {};
   for (const n of names) { const e = { id: uid(), name: n, createdAt: Date.now() }; await saveExercise(e); ex[n] = e.id; }
+  const locs = [];
+  for (const n of ['World Gym 信義店', '公司健身房']) { const l = { id: uid(), name: n, createdAt: Date.now() }; await saveLocation(l); locs.push(l.id); }
   const plans = [
     { daysAgo: 6, items: [['臥推', [[60, 8], [62.5, 8], [62.5, 7]]], ['槓鈴划船', [[50, 10], [50, 10], [50, 9]]], ['引體向上', [[0, 8], [0, 7]]]] },
     { daysAgo: 4, items: [['深蹲', [[80, 6], [85, 5], [85, 5]]], ['硬舉', [[100, 5], [110, 3]]]] },
@@ -508,7 +591,7 @@ async function loadSampleData() {
   for (const p of plans) {
     const start = new Date(); start.setDate(start.getDate() - p.daysAgo); start.setHours(19, 30, 0, 0);
     let t = start.getTime() + 5 * 60000;
-    const w = { id: uid(), startedAt: start.getTime(), endedAt: 0, note: '', entries: [] };
+    const w = { id: uid(), startedAt: start.getTime(), endedAt: 0, locationId: locs[p.daysAgo === 4 ? 1 : 0], note: '', entries: [] };
     for (const [n, sets] of p.items) {
       const en = { id: uid(), exerciseId: ex[n], sets: [] };
       for (const [weight, reps] of sets) {

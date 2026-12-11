@@ -3,10 +3,11 @@
 //   exercises: { id, name, createdAt, updatedAt }
 //   workouts:  { id, startedAt, endedAt|null, note, updatedAt,
 //                entries: [{ id, exerciseId, sets: [{ id, weight, unit, reps, completedAt, restSec|null }] }] }
+//   locations: { id, name, createdAt, updatedAt }   （v2 新增；workouts 多一個 locationId|null）
 //   settings:  { key, value }
 const DB = (() => {
   const NAME = 'fitness-tracker';
-  const VERSION = 1;
+  const VERSION = 2; // v2：新增 locations
   let dbp = null;
 
   function open() {
@@ -21,6 +22,7 @@ const DB = (() => {
           const s = db.createObjectStore('workouts', { keyPath: 'id' });
           s.createIndex('startedAt', 'startedAt');
         }
+        if (!db.objectStoreNames.contains('locations')) db.createObjectStore('locations', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
       };
       req.onsuccess = () => resolve(req.result);
@@ -44,8 +46,8 @@ const DB = (() => {
   const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
   // 瀏覽器不給用 IndexedDB 時（例如某些內嵌預覽），改存在記憶體，關掉頁面就會消失
-  const mem = { exercises: new Map(), workouts: new Map(), settings: new Map() };
-  const memKey = { exercises: 'id', workouts: 'id', settings: 'key' };
+  const mem = { exercises: new Map(), workouts: new Map(), locations: new Map(), settings: new Map() };
+  const memKey = { exercises: 'id', workouts: 'id', locations: 'id', settings: 'key' };
   let memoryMode = false;
   async function run(store, mode, idbFn, memFn) {
     if (!memoryMode) {
