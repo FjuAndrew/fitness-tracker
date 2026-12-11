@@ -77,3 +77,8 @@ input.wheel-value { display: block; width: 100%; text-align: center; font-size: 
 .wheel span.major::before { height: 12px; background: var(--muted); }
 .wheel span.on { color: var(--accent); font-weight: 700; font-size: 18px; }
 .wheel span.on::before { width: 3px; margin-left: -1px; height: 14px; background: var(--accent); }
+
+/* 動作目標 */
+.plan-line { color: var(--accent); font-size: 14px; margin: 2px 0 4px; }
+.sets tr.pending td { color: var(--muted); opacity: .7; }
+.plan-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }

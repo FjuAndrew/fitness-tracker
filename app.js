@@ -101,6 +101,7 @@ function draftFor(w, entry) {
   const last = entry.sets[entry.sets.length - 1];
   let d;
   if (last) d = { weight: round1(convert(last.weight, last.unit, state.unit)), reps: last.reps };
+  else if (entry.plan) d = { weight: round1(convert(entry.plan.weight, entry.plan.unit, state.unit)), reps: entry.plan.reps };
   else {
     const prev = previousSets(entry.exerciseId, w.id);
     const s = prev?.sets[0];
@@ -194,11 +195,17 @@ function renderHome() {
 
 // ---------- 訓練中 ----------
 function setsTable(entry, editable) {
-  if (!entry.sets.length) return '';
+  // 進行中的訓練才顯示還沒做的目標組
+  const p = editable && activeWorkout()?.entries.includes(entry) ? entry.plan : null;
+  const pending = p ? Math.max(0, p.sets - entry.sets.length) : 0;
+  if (!entry.sets.length && !pending) return '';
+  const pendRows = Array.from({ length: pending }, (_, k) => `<tr class="pending"><td>${entry.sets.length + k + 1}</td>
+    <td>${fmtNum(p.weight)} ${p.unit}</td><td>${p.reps}</td><td colspan="2">${k === 0 ? '▶ 下一組' : '待完成'}</td></tr>`).join('');
   return `<table class="sets"><tr><th>#</th><th>重量</th><th>次數</th><th>組間休息</th><th>時間</th></tr>
     ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}">
       <td>${i + 1}</td><td>${fmtNum(s.weight)} ${s.unit}</td><td>${s.reps}</td>
       <td>${s.restSec == null ? '—' : fmtDur(s.restSec)}</td><td class="muted">${fmtTime(s.completedAt)}</td></tr>`).join('')}
+    ${pendRows}
   </table>`;
 }
 function stepper(kind, entryId, value, unitLabel) {
@@ -281,24 +288,30 @@ function renderActive() {
     ${w.entries.map((en) => {
       const d = draftFor(w, en);
       const prev = previousSets(en.exerciseId, w.id);
+      const p = en.plan;
+      const doneAll = p && en.sets.length >= p.sets;
       return `<div class="card" data-card="${en.id}">
         <div class="row between"><b>${esc(exName(en.exerciseId))}</b>
-          ${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}</div>
+          <span>${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}
+          <button class="ghost" data-edit-plan="${en.id}">${p ? '修改目標' : '設定目標'}</button></span></div>
+        ${p ? `<div class="plan-line">🎯 目標 ${p.sets} 組 × ${fmtNum(p.weight)} ${p.unit} × ${p.reps} 下 · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ' ✅' : ''}</div>` : ''}
         <div class="muted">上次${prev ? `（${fmtDate(prev.workout.startedAt)}）：${prev.sets.map(fmtSet).join('、')}` : '：無紀錄'}</div>
         ${setsTable(en, true)}
         ${weightWheel(en.id, d.weight)}
         <div class="inputs">${stepper('reps', en.id, d.reps)}</div>
-        <button class="primary big" data-complete="${en.id}">✓ 完成第 ${en.sets.length + 1} 組</button>
+        ${doneAll
+          ? `<button class="big" data-complete="${en.id}">＋ 加做第 ${en.sets.length + 1} 組</button>`
+          : `<button class="primary big" data-complete="${en.id}">✓ 完成第 ${en.sets.length + 1} 組${p ? `（共 ${p.sets} 組）` : ''}</button>`}
       </div>`;
     }).join('')}
     <button class="big" id="add-ex">＋ 新增動作</button>`;
 
-  $('#add-ex').onclick = () => pickExercise(async (exId) => {
-    w.entries.push({ id: uid(), exerciseId: exId, sets: [] });
+  $('#add-ex').onclick = () => pickExercise((exId) => setupPlan(w, null, exId, async (plan) => {
+    w.entries.push({ id: uid(), exerciseId: exId, plan, sets: [] });
     await saveWorkout(w);
     renderActive();
     window.scrollTo(0, document.body.scrollHeight);
-  });
+  }));
   $('#finish').onclick = () => finishWorkout(w);
   $('#loc').onclick = () => pickLocation(w.locationId || null, async (locationId) => {
     w.locationId = locationId; await saveWorkout(w); renderActive();
@@ -327,6 +340,15 @@ function renderActive() {
     }
     const done = e.target.closest('[data-complete]');
     if (done) return completeSet(w, done.dataset.complete);
+    const ep = e.target.closest('[data-edit-plan]');
+    if (ep) {
+      const en = w.entries.find((x) => x.id === ep.dataset.editPlan);
+      return setupPlan(w, en, en.exerciseId, async (plan) => {
+        en.plan = plan;
+        if (!en.sets.length) delete state.drafts[en.id]; // 還沒開始做，輸入框改用新目標
+        await saveWorkout(w); renderActive();
+      });
+    }
     const rm = e.target.closest('[data-remove-entry]');
     if (rm) {
       w.entries = w.entries.filter((en) => en.id !== rm.dataset.removeEntry);
@@ -434,6 +456,45 @@ function pickLocation(current, onPick) {
       if (!a) return;
       e.preventDefault(); closeModal(); onPick(a.dataset.loc || null);
     });
+  });
+}
+
+// 設定動作目標：組數、重量、次數。entry 為 null 表示新增動作
+function setupPlan(w, entry, exId, onDone) {
+  const prev = previousSets(exId, w.id);
+  const base = entry?.plan
+    ? { sets: entry.plan.sets, weight: round1(convert(entry.plan.weight, entry.plan.unit, state.unit)), reps: entry.plan.reps }
+    : prev
+      ? { sets: prev.sets.length, weight: round1(convert(prev.sets[0].weight, prev.sets[0].unit, state.unit)), reps: prev.sets[0].reps }
+      : { sets: 3, weight: '', reps: 10 };
+  const v = { ...base };
+  const field = (k, label, mode) => `<div><div class="stepper-label">${label}</div><div class="stepper">
+    <button data-pstep="${k}" data-dir="-1">−</button><input type="text" inputmode="${mode}" id="p-${k}" value="${esc(v[k])}">
+    <button data-pstep="${k}" data-dir="1">+</button></div></div>`;
+  openModal(`<h2>${esc(exName(exId))}：設定目標</h2>
+    <p class="muted">${prev ? `上次（${fmtDate(prev.workout.startedAt)}）：${prev.sets.map(fmtSet).join('、')}` : '第一次做這個動作'}</p>
+    <div class="plan-grid">${field('sets', '組數', 'numeric')}${field('weight', `重量（${state.unit}）`, 'decimal')}${field('reps', '每組次數', 'numeric')}</div>
+    <div class="row" style="margin-top:14px">${entry ? '' : '<button class="ghost" id="p-skip">不設目標</button>'}<span class="grow"></span>
+      <button id="p-cancel">取消</button><button class="primary" id="p-ok">${entry ? '儲存' : '設定好了'}</button></div>`, (m) => {
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pstep]');
+      if (!b) return;
+      const k = b.dataset.pstep;
+      const inc = k === 'weight' ? stepNow() : 1;
+      const cur = parseFloat($(`#p-${k}`, m).value) || 0;
+      $(`#p-${k}`, m).value = Math.max(k === 'weight' ? 0 : 1, round1(cur + inc * Number(b.dataset.dir)));
+    });
+    $('#p-cancel', m).onclick = closeModal;
+    const skip = $('#p-skip', m);
+    if (skip) skip.onclick = () => { closeModal(); onDone(null); };
+    $('#p-ok', m).onclick = () => {
+      const sets = parseInt($('#p-sets', m).value, 10);
+      const weight = parseFloat($('#p-weight', m).value.replace(',', '.'));
+      const reps = parseInt($('#p-reps', m).value, 10);
+      if (!(sets > 0) || !(weight >= 0) || !(reps > 0)) return toast('請填好組數、重量和次數（徒手重量填 0）');
+      closeModal();
+      onDone({ sets, weight: round1(weight), unit: state.unit, reps });
+    };
   });
 }
 
@@ -579,7 +640,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.3</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v0.4</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
