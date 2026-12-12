@@ -87,7 +87,7 @@ input.wheel-value { display: block; width: 100%; text-align: center; font-size: 
 
 /* 重量趨勢圖 */
 .fig { position: relative; height: 200px; margin-top: 8px; }
-.fig svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; touch-action: pan-y; }
+.fig svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; touch-action: pan-x pan-y; }
 .fig .grid { stroke: var(--line); stroke-width: 1; }
 .fig .ax { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .fig .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -104,3 +104,12 @@ input.wheel-value { display: block; width: 100%; text-align: center; font-size: 
 .prev-sets { color: var(--text); font-size: 15px; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .prev .warn { display: block; color: #f59e0b; font-size: 13px; }
 button.end { background: var(--danger); color: #fff; font-weight: 700; }
+
+/* 依地點切換的趨勢圖 */
+.loc-tabs { display: flex; gap: 6px; overflow-x: auto; margin-top: 10px; scrollbar-width: none; }
+.loc-tabs::-webkit-scrollbar { display: none; }
+.loc-tabs .chip { flex: none; }
+.carousel { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin-top: 10px; }
+.carousel::-webkit-scrollbar { display: none; }
+.slide { flex: none; width: 100%; min-width: 0; scroll-snap-align: start; padding-right: 2px; }
+.slide .best { color: var(--text); }

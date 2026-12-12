@@ -647,32 +647,53 @@ function renderExerciseDetail(id) {
     .map((w) => ({ w, sets: w.entries.filter((en) => en.exerciseId === id).flatMap((en) => en.sets) }))
     .filter((x) => x.sets.length)
     .sort((a, b) => b.w.startedAt - a.w.startedAt);
-  let best = null;
-  for (const { sets } of sessions) for (const s of sets) {
-    const kg = convert(s.weight, s.unit, 'kg');
-    if (!best || kg > best.kg || (kg === best.kg && s.reps > best.s.reps)) best = { kg, s };
+  // 依地點分組（未指定地點自成一組），最近練過的地點排第一
+  const heavier = (a, b) => {
+    const ka = convert(a.weight, a.unit, 'kg'), kb = convert(b.weight, b.unit, 'kg');
+    return kb > ka || (kb === ka && b.reps > a.reps) ? b : a;
+  };
+  const groups = [];
+  for (const x of sessions) {
+    const key = x.w.locationId || '';
+    let g = groups.find((y) => y.key === key);
+    if (!g) groups.push(g = { key, name: key ? locName(key) : '未指定地點', sessions: [] });
+    g.sessions.push(x);
   }
+  for (const g of groups) g.best = g.sessions.flatMap((x) => x.sets).reduce(heavier);
+  const slide = (g, i) => `<div class="slide" data-slide="${i}">
+      <div class="row between"><b>📍 ${esc(g.name)}</b><span class="muted">${g.sessions.length} 次</span></div>
+      <div class="muted" style="margin-top:4px">最重紀錄 <b class="best">${fmtSet(g.best)}</b>（${fmtDate(g.best.completedAt)}）</div>
+      <div class="fig" id="trend-${i}"><svg></svg><div class="tip" hidden></div></div>
+      ${g.sessions.length < 2 ? '<p class="muted">在這裡再多練幾次，就會看到趨勢線。</p>' : ''}
+    </div>`;
   app.innerHTML = `<a href="#exercises">‹ 動作</a>
     <div class="row between"><h1>${esc(ex.name)}</h1><button class="ghost" id="rename">改名</button></div>
-    ${best ? `<div class="card"><span class="muted">最重紀錄</span><br><b style="font-size:22px">${fmtSet(best.s)}</b>
-      <span class="muted">（${fmtDate(best.s.completedAt)}）</span></div>` : ''}
-    ${sessions.length ? `<div class="card"><b>重量趨勢</b><span class="muted">（每次訓練最重的一組，${state.unit}）</span>
-      <div class="fig" id="trend"><svg></svg><div class="tip" hidden></div></div>
-      ${sessions.length < 2 ? '<p class="muted">再多練幾次，就會看到趨勢線。</p>' : ''}</div>` : ''}
+    ${groups.length ? `<div class="card"><b>重量趨勢</b><span class="muted">（每次訓練最重的一組，${state.unit}）</span>
+      ${groups.length > 1 ? `<div class="loc-tabs" id="loc-tabs">${groups.map((g, i) => `<button class="chip ${i ? '' : 'on'}" data-go="${i}">${esc(g.name)}</button>`).join('')}</div>
+        <p class="muted" style="margin:4px 0 0;font-size:13px">左右滑動切換地點</p>` : ''}
+      <div class="carousel" id="carousel">${groups.map(slide).join('')}</div></div>` : ''}
     <div class="card">${sessions.length ? sessions.map(({ w, sets }) => `<a class="list-item" href="#workout-${w.id}">
-      <div><b>${fmtDate(w.startedAt)}</b><br><span class="muted">${sets.map(fmtSet).join('、')}</span></div><span>›</span></a>`).join('')
+      <div><b>${fmtDate(w.startedAt)}</b>${w.locationId ? ` <span class="muted">📍${esc(locName(w.locationId))}</span>` : ''}<br><span class="muted">${sets.map(fmtSet).join('、')}</span></div><span>›</span></a>`).join('')
       : '<p class="muted">還沒有這個動作的紀錄。</p>'}</div>
     ${sessions.length ? '' : '<button class="danger" id="del">刪除這個動作</button>'}`;
-  if (sessions.length) {
-    // 每次訓練取最重的一組（同重量取次數多的），換算成目前單位
-    const pts = sessions.map(({ w, sets }) => {
-      const top = sets.reduce((a, b) => {
-        const ka = convert(a.weight, a.unit, 'kg'), kb = convert(b.weight, b.unit, 'kg');
-        return kb > ka || (kb === ka && b.reps > a.reps) ? b : a;
-      });
+  groups.forEach((g, i) => {
+    // 每次訓練取最重的一組，換算成目前單位
+    const pts = g.sessions.map(({ w, sets }) => {
+      const top = sets.reduce(heavier);
       return { t: w.startedAt, v: round1(convert(top.weight, top.unit, state.unit)), set: top };
     }).reverse();
-    drawTrend($('#trend'), pts);
+    drawTrend($(`#trend-${i}`), pts);
+  });
+  const car = $('#carousel'), tabs = $('#loc-tabs');
+  if (car && tabs) {
+    tabs.onclick = (e) => {
+      const b = e.target.closest('[data-go]');
+      if (b) car.scrollTo({ left: Number(b.dataset.go) * car.clientWidth, behavior: 'smooth' });
+    };
+    car.addEventListener('scroll', () => {
+      const i = Math.round(car.scrollLeft / car.clientWidth);
+      tabs.querySelectorAll('[data-go]').forEach((b) => b.classList.toggle('on', Number(b.dataset.go) === i));
+    }, { passive: true });
   }
   $('#rename').onclick = () => openModal(`<h2>改名</h2><input type="text" id="nn" value="${esc(ex.name)}">
     <div class="row" style="margin-top:10px"><button class="grow" id="c">取消</button><button class="grow primary" id="s">儲存</button></div>`, (m) => {
@@ -758,6 +779,7 @@ function drawTrend(fig, pts) {
   svg.addEventListener('pointermove', show);
   svg.addEventListener('pointerdown', show);
   svg.addEventListener('pointerleave', hide);
+  svg.addEventListener('pointercancel', hide);
   const ro = new ResizeObserver(draw);
   ro.observe(fig);
   draw();
