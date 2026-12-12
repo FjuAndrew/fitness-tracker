@@ -88,13 +88,28 @@ function workoutDuration(w) {
   const end = w.endedAt || Date.now();
   return (end - w.startedAt) / 1000;
 }
-// 某動作上一次（不含目前這場）的組數
-function previousSets(exerciseId, excludeWorkoutId) {
+// 某動作上一次（不含目前這場）的組數。
+// 優先找「同一個地點」的最近一次（不同健身房器材重量可能不同）；
+// 同地點沒做過才退回其他地點的最近一次，並標記 otherLocation。
+function previousSets(exerciseId, current) {
   const ws = state.workouts
-    .filter((w) => w.id !== excludeWorkoutId && w.entries.some((en) => en.exerciseId === exerciseId && en.sets.length))
+    .filter((w) => w.id !== current.id && w.entries.some((en) => en.exerciseId === exerciseId && en.sets.length))
     .sort((a, b) => b.startedAt - a.startedAt);
   if (!ws.length) return null;
-  return { workout: ws[0], sets: ws[0].entries.filter((en) => en.exerciseId === exerciseId).flatMap((en) => en.sets) };
+  const same = current.locationId ? ws.find((w) => w.locationId === current.locationId) : null;
+  const pick = same || ws[0];
+  return {
+    workout: pick,
+    otherLocation: !!current.locationId && !same,
+    sets: pick.entries.filter((en) => en.exerciseId === exerciseId).flatMap((en) => en.sets),
+  };
+}
+// 「上次」的顯示：第一行日期與地點，第二行重量×次數
+function prevBlock(prev) {
+  if (!prev) return '<div class="prev muted">上次：無紀錄</div>';
+  const loc = prev.workout.locationId ? ` · 📍${esc(locName(prev.workout.locationId))}` : '';
+  return `<div class="prev muted">上次 ${fmtDate(prev.workout.startedAt)}${loc}${prev.otherLocation ? '<span class="warn">（此地點還沒做過，顯示其他地點）</span>' : ''}
+    <div class="prev-sets">${prev.sets.map(fmtSet).join('、')}</div></div>`;
 }
 function draftFor(w, entry) {
   if (state.drafts[entry.id]) return state.drafts[entry.id];
@@ -103,7 +118,7 @@ function draftFor(w, entry) {
   if (last) d = { weight: round1(convert(last.weight, last.unit, state.unit)), reps: last.reps };
   else if (entry.plan) d = { weight: round1(convert(entry.plan.weight, entry.plan.unit, state.unit)), reps: entry.plan.reps };
   else {
-    const prev = previousSets(entry.exerciseId, w.id);
+    const prev = previousSets(entry.exerciseId, w);
     const s = prev?.sets[0];
     d = s ? { weight: round1(convert(s.weight, s.unit, state.unit)), reps: s.reps } : { weight: '', reps: '' };
   }
@@ -329,12 +344,12 @@ function renderActive() {
   const last = lastCompletedAt(w);
   app.innerHTML = `
     <div class="row between"><h1>訓練中 <span class="muted" data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></h1>
-      <button class="primary" id="finish">結束</button></div>
+      <button class="end" id="finish">結束</button></div>
     <button class="chip" id="loc" style="margin:-6px 0 12px">📍 ${w.locationId ? esc(locName(w.locationId)) : '未指定地點'} ›</button>
     ${last ? `<div class="rest-banner"><span>距上一組完成</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>` : ''}
     ${w.entries.map((en) => {
       const d = draftFor(w, en);
-      const prev = previousSets(en.exerciseId, w.id);
+      const prev = previousSets(en.exerciseId, w);
       const p = en.plan;
       const doneAll = p && en.sets.length >= p.sets;
       return `<div class="card" data-card="${en.id}">
@@ -342,7 +357,7 @@ function renderActive() {
           <span>${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}
           <button class="ghost" data-edit-plan="${en.id}">${p ? '修改目標' : '設定目標'}</button></span></div>
         ${p ? `<div class="plan-line">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ' ✅' : ''}</div>` : ''}
-        <div class="muted">上次${prev ? `（${fmtDate(prev.workout.startedAt)}）：${prev.sets.map(fmtSet).join('、')}` : '：無紀錄'}</div>
+        ${prevBlock(prev)}
         ${setsTable(en, true)}
         ${weightWheel(en.id, d.weight)}
         <div class="inputs">${stepper('reps', en.id, d.reps)}</div>
@@ -361,7 +376,10 @@ function renderActive() {
   }));
   $('#finish').onclick = () => finishWorkout(w);
   $('#loc').onclick = () => pickLocation(w.locationId || null, async (locationId) => {
-    w.locationId = locationId; await saveWorkout(w); renderActive();
+    w.locationId = locationId;
+    // 換地點後，還沒開始做的動作改用新地點的「上次」重新帶入
+    for (const en of w.entries) if (!en.sets.length) delete state.drafts[en.id];
+    await saveWorkout(w); renderActive();
   });
 
   bindWheels();
@@ -509,7 +527,7 @@ function pickLocation(current, onPick) {
 
 // 設定動作目標：組數、重量、次數。entry 為 null 表示新增動作
 function setupPlan(w, entry, exId, onDone) {
-  const prev = previousSets(exId, w.id);
+  const prev = previousSets(exId, w);
   const base = entry?.plan
     ? { sets: entry.plan.sets, weight: round1(convert(entry.plan.weight, entry.plan.unit, state.unit)), reps: entry.plan.reps }
     : prev
@@ -520,7 +538,7 @@ function setupPlan(w, entry, exId, onDone) {
     <button data-pstep="${k}" data-dir="-1">−</button><input type="text" inputmode="${mode}" id="p-${k}" value="${esc(v[k])}">
     <button data-pstep="${k}" data-dir="1">+</button></div></div>`;
   openModal(`<h2>${esc(exName(exId))}：設定目標</h2>
-    <p class="muted">${prev ? `上次（${fmtDate(prev.workout.startedAt)}）：${prev.sets.map(fmtSet).join('、')}` : '第一次做這個動作'}</p>
+    ${prev ? prevBlock(prev) : '<p class="muted">第一次做這個動作</p>'}
     <div class="plan-grid">${field('sets', '組數', 'numeric')}${field('weight', `重量（${state.unit}）`, 'decimal')}${field('reps', '每組次數', 'numeric')}</div>
     <div class="row" style="margin-top:14px">${entry ? '' : '<button class="ghost" id="p-skip">不設目標</button>'}<span class="grow"></span>
       <button id="p-cancel">取消</button><button class="primary" id="p-ok">${entry ? '儲存' : '設定好了'}</button></div>`, (m) => {

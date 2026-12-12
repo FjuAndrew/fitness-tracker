@@ -98,3 +98,9 @@ input.wheel-value { display: block; width: 100%; text-align: center; font-size: 
 .fig .tip { position: absolute; pointer-events: none; background: #0b1220; border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 10px; font-size: 13px; white-space: nowrap; color: var(--muted); }
 .fig .tip b { color: var(--text); }
+
+/* 上次紀錄 */
+.prev { margin: 4px 0 12px; }
+.prev-sets { color: var(--text); font-size: 15px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.prev .warn { display: block; color: #f59e0b; font-size: 13px; }
+button.end { background: var(--danger); color: #fff; font-weight: 700; }
