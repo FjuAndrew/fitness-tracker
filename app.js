@@ -284,13 +284,42 @@ function bindWheels() {
         $(`input[data-field="weight"][data-entry="${entryId}"]`).value = v;
       });
     }, { passive: true });
-    el.addEventListener('click', (e) => {
-      const sp = e.target.closest('span[data-v]');
-      if (!sp) return;
+    // 電腦上用滑鼠拖曳也能滑動滾輪（手機用手指本來就可以）
+    let drag = null;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      drag = { x: e.clientX, left: el.scrollLeft, moved: false };
+      el.style.scrollSnapType = 'none';
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      if (Math.abs(e.clientX - drag.x) > 3) drag.moved = true;
+      el.scrollLeft = drag.left - (e.clientX - drag.x);
+    });
+    const pick = (sp) => {
       state.drafts[entryId].weight = Number(sp.dataset.v);
       updatePending(entryId);
       $(`input[data-field="weight"][data-entry="${entryId}"]`).value = sp.dataset.v;
       scrollWheelTo(entryId, sp.dataset.v, true);
+    };
+    el.addEventListener('pointerup', (e) => {
+      if (!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      el.style.scrollSnapType = '';
+      el._suppressClick = true; // 滑鼠的點選在這裡處理，不走 click
+      if (!moved) {
+        const sp = document.elementFromPoint(e.clientX, e.clientY)?.closest('span[data-v]');
+        if (sp && el.contains(sp)) return pick(sp);
+      }
+      const idx = Math.round(el.scrollLeft / WHEEL_ITEM);
+      el.scrollTo({ left: idx * WHEEL_ITEM, behavior: 'smooth' });
+    });
+    el.addEventListener('click', (e) => {
+      if (el._suppressClick) { el._suppressClick = false; return; }
+      const sp = e.target.closest('span[data-v]');
+      if (sp) pick(sp);
     });
   });
 }
