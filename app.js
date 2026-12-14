@@ -143,14 +143,41 @@ function exercisesByRecent() {
 }
 
 // ---------- 彈出視窗 ----------
+// 底部面板：由下往上滑入；點背景或往下拖曳可以關閉（和 iOS 的 sheet 一樣）
+let modalTimer = 0;
 function openModal(html, onMount) {
   const root = $('#modal-root');
-  root.innerHTML = `<div class="modal-bg"><div class="modal">${html}</div></div>`;
-  const bg = root.firstElementChild;
+  clearTimeout(modalTimer);
+  root.innerHTML = `<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true"><div class="grabber"></div>${html}</div></div>`;
+  const bg = root.firstElementChild, sheet = bg.firstElementChild;
   bg.addEventListener('click', (e) => { if (e.target === bg) closeModal(); });
-  onMount?.(bg.firstElementChild);
+  let y0 = null, dy = 0;
+  sheet.addEventListener('touchstart', (e) => {
+    if (sheet.scrollTop > 0 || e.target.closest('input,textarea,select,.wheel')) return;
+    y0 = e.touches[0].clientY; dy = 0; sheet.style.transition = 'none';
+  }, { passive: true });
+  sheet.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    sheet.style.transform = `translateY(${dy}px)`;
+  }, { passive: true });
+  sheet.addEventListener('touchend', () => {
+    if (y0 == null) return;
+    y0 = null; sheet.style.transition = ''; sheet.style.transform = '';
+    if (dy > 90) closeModal();
+  });
+  onMount?.(sheet);
 }
-function closeModal() { $('#modal-root').innerHTML = ''; }
+function closeModal() {
+  const root = $('#modal-root'), bg = root.firstElementChild;
+  if (!bg || bg.classList.contains('closing')) return;
+  if (reduceMotion()) { root.innerHTML = ''; return; }
+  bg.classList.add('closing');
+  modalTimer = setTimeout(() => { if (root.firstElementChild === bg) root.innerHTML = ''; }, 220);
+}
+const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+// 觸感：Android 等支援 Vibration API 的裝置會輕震一下；iPhone 的 Safari 不支援，會自動略過
+const haptic = (ms = 10) => { try { navigator.vibrate?.(ms); } catch { /* 不支援 */ } };
 function confirmBox(message, okText = '確定', danger = false) {
   return new Promise((resolve) => {
     openModal(`<p>${esc(message)}</p>
@@ -166,9 +193,9 @@ function confirmBox(message, okText = '確定', danger = false) {
 function toast(msg) {
   const t = document.createElement('div');
   t.textContent = msg;
-  t.style.cssText = 'position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:999px;z-index:30;font-size:14px';
+  t.className = 'toast';
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), 1800);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 250); }, 1600);
 }
 
 // ---------- 路由 ----------
@@ -189,7 +216,30 @@ function route() {
   if (page === 'prefs') return renderSettings();
   return activeWorkout() ? renderActive() : renderHome();
 }
-window.addEventListener('hashchange', route);
+// 頁面切換動畫：進入詳細頁＝由右推入、返回＝往右退出、切換分頁＝淡入淡出。
+// 支援 View Transitions 的瀏覽器（iOS 18 起的 Safari）用它做整頁轉場；不支援就只讓內容區做簡單動畫。
+const pageDepth = (h) => (/^#(workout|exercise)-/.test(h) ? 2 : 1);
+let lastHash = location.hash;
+function navigate() {
+  const from = lastHash, to = location.hash;
+  lastHash = to;
+  const dir = pageDepth(to) > pageDepth(from) ? 'push' : pageDepth(to) < pageDepth(from) ? 'pop' : 'fade';
+  if (reduceMotion()) return route();
+  if (document.startViewTransition) {
+    document.documentElement.dataset.nav = dir;
+    const vt = document.startViewTransition(() => { route(); window.scrollTo(0, 0); });
+    // 快速連點時前一個轉場會被略過，這是正常情況，不要當成錯誤
+    vt.ready.catch(() => {});
+    vt.finished.catch(() => {}).finally(() => { delete document.documentElement.dataset.nav; });
+    return;
+  }
+  route();
+  window.scrollTo(0, 0);
+  app.classList.remove('in-push', 'in-pop', 'in-fade');
+  void app.offsetWidth;
+  app.classList.add(`in-${dir}`);
+}
+window.addEventListener('hashchange', navigate);
 
 // ---------- 首頁 ----------
 function workoutSummaryLine(w, prCount = 0) {
@@ -446,6 +496,7 @@ function renderActive() {
     const st = e.target.closest('[data-start]');
     if (st) {
       w.pending = { entryId: st.dataset.start, t: Date.now() };
+      haptic(8);
       await saveWorkout(w);
       return renderActive();
     }
@@ -489,6 +540,9 @@ async function completeSet(w, entryId) {
   d.weight = round1(weight); d.reps = reps;
   await saveWorkout(w);
   renderActive();
+  haptic(15);
+  const newId = entry.sets[entry.sets.length - 1].id;
+  document.querySelector(`tr[data-set="${newId}"]`)?.classList.add('just');
   toast('已記錄 ✓');
 }
 function editSet(w, entryId, setId, rerender) {
@@ -1085,8 +1139,13 @@ function drawTrend(fig, pts) {
   const hide = () => { tip.hidden = true; const c = svg.querySelector('#cross'); if (c) c.style.display = 'none'; svg.querySelectorAll('.dot.on').forEach((d) => d.classList.remove('on')); };
   svg.addEventListener('pointermove', show);
   svg.addEventListener('pointerdown', show);
-  svg.addEventListener('pointerleave', hide);
-  svg.addEventListener('pointercancel', hide);
+  // 手機上手指離開螢幕也會觸發 pointerleave，所以只有滑鼠移出才隱藏；觸控則是點圖外面才隱藏
+  svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
+  const outside = (e) => {
+    if (!svg.isConnected) return document.removeEventListener('pointerdown', outside); // 換頁後清掉
+    if (!svg.contains(e.target)) hide();
+  };
+  document.addEventListener('pointerdown', outside);
   const ro = new ResizeObserver(draw);
   ro.observe(fig);
   draw();
@@ -1115,7 +1174,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v1.0</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v1.1</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
