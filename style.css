@@ -254,3 +254,4 @@ h2 .ic { width: 1em; height: 1em; }
 #tabbar a span { font-weight: 500; }
 #tabbar a.on span { font-weight: 600; }
 .nw { white-space: nowrap; }
+.plan-line.tap { cursor: pointer; } .plan-line.tap:active { opacity: .6; }

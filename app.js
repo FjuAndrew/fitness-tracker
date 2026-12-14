@@ -443,9 +443,8 @@ function renderActive() {
       const doneAll = p && en.sets.length >= p.sets;
       return `<div class="card" data-card="${en.id}">
         <div class="row between"><b>${esc(exName(en.exerciseId))}</b>
-          <span>${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}
-          <button class="ghost" data-edit-plan="${en.id}">${p ? '修改目標' : '設定目標'}</button></span></div>
-        ${p ? `<div class="plan-line">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ic('circle-check','ok') : ''}</div>` : ''}
+          ${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}</div>
+        ${p ? `<div class="plan-line tap" data-edit-plan="${en.id}" title="點一下修改目標">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ic('circle-check','ok') : ''}</div>` : ''}
         ${prevBlock(prev)}
         ${setsTable(en, true)}
         ${weightWheel(en.id, d.weight, entryUnit(en))}
