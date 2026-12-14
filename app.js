@@ -27,7 +27,7 @@ function fmtTime(ts) {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
-const fmtSet = (s) => `${fmtNum(s.weight)}${s.unit}×${s.reps}`;
+const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`);
 
 // ---------- 狀態 ----------
 const state = {
@@ -184,21 +184,22 @@ function route() {
 window.addEventListener('hashchange', route);
 
 // ---------- 首頁 ----------
-function workoutSummaryLine(w) {
+function workoutSummaryLine(w, prCount = 0) {
   const names = [...new Set(w.entries.filter((en) => en.sets.length).map((en) => exName(en.exerciseId)))];
   const loc = w.locationId ? `📍${esc(locName(w.locationId))} · ` : '';
-  return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}<br><span class="muted">${esc(names.join('、'))}</span>`;
+  return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}${prCount ? ` · 🏆${prCount}` : ''}<br><span class="muted">${esc(names.join('、'))}</span>`;
 }
 function renderHome() {
   app.onclick = null; app.oninput = null; app.onchange = null;
   const recent = finishedWorkouts().slice(0, 5);
+  const prN = prCountMap();
   app.innerHTML = `
     <h1>健身紀錄</h1>
     <button class="primary big" id="start">開始訓練</button>
     ${window.DEMO && !state.workouts.length ? '<button class="big" id="seed" style="margin-top:10px">載入範例資料（測試用）</button>' : ''}
     <h2>最近訓練</h2>
     <div class="card">${recent.length ? recent.map((w) => `
-      <a class="list-item" href="#workout-${w.id}"><div><b>${fmtDate(w.startedAt)}</b><br>${workoutSummaryLine(w)}</div><span>›</span></a>`).join('')
+      <a class="list-item" href="#workout-${w.id}"><div><b>${fmtDate(w.startedAt)}</b><br>${workoutSummaryLine(w, prN[w.id])}</div><span>›</span></a>`).join('')
       : '<p class="muted">還沒有紀錄，按上面的按鈕開始第一次訓練吧。</p>'}</div>`;
   const seed = $('#seed');
   if (seed) seed.onclick = async () => { await loadSampleData(); route(); };
@@ -587,14 +588,61 @@ async function finishWorkout(w) {
       <div class="stat"><span class="muted">總訓練量</span><b>${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</b></div>
       <div class="stat"><span class="muted">平均組間休息</span><b>${avgRest == null ? '—' : fmtDur(avgRest)}</b></div>
     </div>
+    ${(() => {
+      const mine = computePRs().filter((p) => p.w.id === w.id);
+      return mine.length ? `<div class="card" style="margin:12px 0 0;background:var(--bg)"><b>🏆 破紀錄！</b>
+        ${mine.map((p) => `<div style="margin-top:6px">${esc(exName(p.exerciseId))} <b>${fmtSet(p.set)}</b> <span class="muted">（前紀錄 ${fmtSet(p.prev)}）</span></div>`).join('')}</div>` : '';
+    })()}
     <button class="primary big" style="margin-top:14px" id="ok">好</button>`, (m) => {
     $('#ok', m).onclick = () => { closeModal(); location.hash = '#train'; route(); };
   });
 }
 
+// ---------- 個人紀錄（PR） ----------
+// 依時間順序走過所有已完成的訓練，同一動作「在同一地點」比以前更重（或同重量做更多下）就算破紀錄。
+// 每個動作在每個地點的第一次只當作基準，不算 PR。
+function computePRs() {
+  const best = {}; // key: 動作|地點 → { kg, reps }
+  const prs = [];
+  const ws = state.workouts.filter((w) => w.endedAt).sort((a, b) => a.startedAt - b.startedAt);
+  for (const w of ws) {
+    for (const en of w.entries) {
+      if (!en.sets.length) continue;
+      const top = en.sets.reduce((a, b) => {
+        const ka = convert(a.weight, a.unit, 'kg'), kb = convert(b.weight, b.unit, 'kg');
+        return kb > ka + 1e-9 || (Math.abs(kb - ka) < 1e-9 && b.reps > a.reps) ? b : a;
+      });
+      const kg = convert(top.weight, top.unit, 'kg');
+      const key = `${en.exerciseId}|${w.locationId || ''}`;
+      const old = best[key];
+      if (!old) { best[key] = { kg, reps: top.reps, set: top }; continue; }
+      if (kg > old.kg + 1e-9 || (Math.abs(kg - old.kg) < 1e-9 && top.reps > old.reps)) {
+        prs.push({ w, exerciseId: en.exerciseId, locationId: w.locationId || '', set: top, prev: old.set });
+        best[key] = { kg, reps: top.reps, set: top };
+      }
+    }
+  }
+  return prs.reverse(); // 新的在前
+}
+function prCountMap() {
+  const m = {};
+  for (const p of computePRs()) m[p.w.id] = (m[p.w.id] || 0) + 1;
+  return m;
+}
+function prCard(prs) {
+  if (!prs.length) return '';
+  const shown = hist.prAll ? prs : prs.slice(0, 5);
+  return `<div class="card"><div class="row between"><b>🏆 個人紀錄</b><span class="muted">${prs.length} 次破紀錄</span></div>
+    <p class="muted" style="margin:4px 0 6px;font-size:13px">同一地點、同一動作比以前更重（或同重量做更多下）</p>
+    ${shown.map((p) => `<a class="list-item pr" href="#workout-${p.w.id}"><div>
+      <b>${esc(exName(p.exerciseId))} ${fmtSet(p.set)}</b>
+      <br><span class="muted">${fmtDate(p.w.startedAt)}${p.locationId ? ` · 📍${esc(locName(p.locationId))}` : ''} · 前紀錄 ${fmtSet(p.prev)}</span></div><span>›</span></a>`).join('')}
+    ${prs.length > 5 ? `<button class="ghost" id="pr-more" style="width:100%">${hist.prAll ? '收合' : `看全部 ${prs.length} 筆`}</button>` : ''}</div>`;
+}
+
 // ---------- 歷史 ----------
 // 歷史頁的畫面狀態（只存在記憶體）
-const hist = { period: 'week', month: null, day: null, loc: '', ex: '', range: 'month' };
+const hist = { period: 'week', month: null, day: null, loc: '', ex: '', range: 'month', prAll: false };
 // 地點顏色：依地點建立順序固定配色（顏色跟著地點走，不會因篩選改變）
 const LOC_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
 function locColor(id) {
@@ -684,6 +732,7 @@ function renderHistory() {
   app.onclick = null; app.oninput = null; app.onchange = null;
   if (!hist.month) { const n = new Date(); hist.month = new Date(n.getFullYear(), n.getMonth(), 1); }
   const all = finishedWorkouts();
+  const prN = prCountMap();
   // 篩選：地點（'none' = 未指定地點）、動作
   const ws = all.filter((w) => (!hist.loc || (hist.loc === 'none' ? !w.locationId : w.locationId === hist.loc))
     && (!hist.ex || w.entries.some((en) => en.exerciseId === hist.ex && en.sets.length)));
@@ -711,11 +760,12 @@ function renderHistory() {
     </div>` : ''}
     ${summaryCard(ws)}
     ${calendarCard(ws)}
+    ${prCard(computePRs().filter((p) => (!hist.loc || (hist.loc === 'none' ? !p.locationId : p.locationId === hist.loc)) && (!hist.ex || p.exerciseId === hist.ex)))}
     <div class="row between"><h2>${hist.day ? `${dm}/${dd} 的訓練` : hist.range === 'all' ? '全部訓練' : `${mo + 1} 月的訓練`}（${list.length}）</h2>
       ${hist.day ? '<button class="ghost" id="all-month">看整個月</button>'
         : `<button class="ghost" id="range">${hist.range === 'all' ? '只看這個月' : '看全部時間'}</button>`}</div>
     <div class="card">${list.length ? list.map((w) => `<a class="list-item" href="#workout-${w.id}">
-      <div><b>${fmtDate(w.startedAt)}</b> <span class="muted">${fmtTime(w.startedAt)}</span><br>${workoutSummaryLine(w)}</div><span>›</span></a>`).join('')
+      <div><b>${fmtDate(w.startedAt)}</b> <span class="muted">${fmtTime(w.startedAt)}</span><br>${workoutSummaryLine(w, prN[w.id])}</div><span>›</span></a>`).join('')
       : `<p class="muted">${ws.length ? '這段時間沒有訓練紀錄。' : '還沒有完成的訓練。'}</p>`}</div>`;
   app.onclick = (e) => {
     const p = e.target.closest('[data-period]');
@@ -725,6 +775,7 @@ function renderHistory() {
     const d = e.target.closest('[data-day]');
     if (d) { hist.day = hist.day === d.dataset.day ? null : d.dataset.day; return renderHistory(); }
     if (e.target.closest('#all-month')) { hist.day = null; return renderHistory(); }
+    if (e.target.closest('#pr-more')) { hist.prAll = !hist.prAll; return renderHistory(); }
     if (e.target.closest('#range')) { hist.range = hist.range === 'all' ? 'month' : 'all'; return renderHistory(); }
     const fl = e.target.closest('[data-floc]');
     if (fl) { hist.loc = fl.dataset.floc; hist.day = null; return renderHistory(); }
@@ -960,7 +1011,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.7</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v0.8</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
