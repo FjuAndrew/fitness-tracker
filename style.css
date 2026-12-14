@@ -255,3 +255,18 @@ h2 .ic { width: 1em; height: 1em; }
 #tabbar a.on span { font-weight: 600; }
 .nw { white-space: nowrap; }
 .plan-line.tap { cursor: pointer; } .plan-line.tap:active { opacity: .6; }
+
+/* 行事曆設定 */
+.switch-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 4px; font-size: 16px; }
+.switch-row input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 51px; height: 31px; border-radius: 999px; background: #374151;
+  position: relative; cursor: pointer; transition: background-color .25s; flex-shrink: 0; margin: 0; border: 0; padding: 0; min-width: 0; }
+.switch-row input[type=checkbox]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.3); transition: transform .25s var(--ease-out, ease); }
+.switch-row input[type=checkbox]:checked { background: var(--accent); }
+.switch-row input[type=checkbox]:checked::after { transform: translateX(20px); }
+.howto { margin-top: 12px; font-size: 14px; line-height: 1.6; }
+.howto summary { color: var(--accent); cursor: pointer; padding: 4px 0; }
+.howto ol { padding-left: 20px; margin: 8px 0; }
+.howto li { margin-bottom: 8px; }
+.howto code { background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+b > .ic { vertical-align: -.18em; }

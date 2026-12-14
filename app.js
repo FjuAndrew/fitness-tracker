@@ -30,6 +30,8 @@ function fmtTime(ts) {
 // ===== 圖示 =====
 // 線條圖示取自 Lucide（ISC 授權，https://lucide.dev）：24×24、2px 線寬、圓角端點，整套風格一致
 const ICONS = {
+  'calendar-plus': '<path d="M16 18h6"/><path d="M16 2v3"/><path d="M19 15v6"/><path d="M21 11.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8.3"/><path d="M3 9h18"/><path d="M8 2v3"/>',
+  'calendar-check': '<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="m9 15 2 2 4-4"/>',
   'dumbbell': '<path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/>',
   'calendar-days': '<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/>',
   'clipboard-list': '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
@@ -54,6 +56,7 @@ const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `�
 const state = {
   unit: 'kg',
   step: { kg: 2.5, lb: 5 }, // 重量滾輪每格的間距
+  cal: { auto: false, mode: 'shortcut', name: '健身加入行事曆' }, // 行事曆連動設定
   exercises: [],        // 全部動作
   locations: [],        // 全部健身地點
   workouts: [],         // 全部訓練（含進行中）
@@ -67,6 +70,7 @@ const finishedWorkouts = () => state.workouts.filter((w) => w.endedAt).sort((a, 
 async function loadAll() {
   state.unit = await DB.getSetting('unit', 'kg');
   state.step = await DB.getSetting('step', { kg: 2.5, lb: 5 });
+  state.cal = { ...CAL_DEFAULT, ...(await DB.getSetting('cal', {})) };
   state.exercises = await DB.getAll('exercises');
   state.locations = await DB.getAll('locations');
   state.workouts = await DB.getAll('workouts');
@@ -731,10 +735,59 @@ async function finishWorkout(w) {
       return mine.length ? `<div class="card" style="margin:12px 0 0;background:var(--bg)"><b>${ic('trophy','gold')}破紀錄！</b>
         ${mine.map((p) => `<div style="margin-top:6px">${esc(exName(p.exerciseId))} <b>${fmtSet(p.set)}</b> <span class="muted">（前紀錄 ${fmtSet(p.prev)}）</span></div>`).join('')}</div>` : '';
     })()}
-    <button class="primary big" style="margin-top:14px" id="ok">好</button>`, (m) => {
-    $('#ok', m).onclick = () => { closeModal(); location.hash = '#train'; route(); };
+    ${state.cal.auto ? `<p class="muted" style="margin:14px 0 0;text-align:center">${ic('calendar-plus')}按「好」會同時加入行事曆</p>`
+      : `<button class="big" style="margin-top:14px" id="cal">${calBtnLabel(w)}</button>`}
+    <button class="primary big" style="margin-top:10px" id="ok">好</button>`, (m) => {
+    const cb = $('#cal', m);
+    if (cb) cb.onclick = () => { addToCalendar(w); cb.innerHTML = calBtnLabel(w); };
+    $('#ok', m).onclick = () => { if (state.cal.auto) addToCalendar(w); closeModal(); location.hash = '#train'; route(); };
   });
 }
+
+// ---------- 行事曆 ----------
+// 網頁 App 無法直接寫入 iOS 行事曆（沒有 EventKit 權限），所以走兩條路：
+// 1. iPhone：呼叫使用者自己建立的「捷徑」，由捷徑的「加入新行程」寫入行事曆（Apple 官方 URL scheme）
+// 2. 其他裝置：下載 .ics 檔，用系統行事曆開啟
+const CAL_DEFAULT = { auto: false, mode: 'shortcut', name: '健身加入行事曆' };
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const p2 = (n) => String(n).padStart(2, '0');
+const localStamp = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+function calendarEvent(w) {
+  const ens = w.entries.filter((en) => en.sets.length);
+  const names = ens.map((en) => exName(en.exerciseId));
+  const notes = ens.map((en) => `${exName(en.exerciseId)}：${en.sets.map(fmtSet).join('、')}`)
+    .concat('', `共 ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))} · 訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}`).join('\n');
+  return { title: `健身：${names.join('、')}`, start: localStamp(w.startedAt), end: localStamp(w.endedAt || Date.now()),
+    location: w.locationId ? locName(w.locationId) : '', notes };
+}
+function icsFor(w) {
+  const ev = calendarEvent(w);
+  const utc = (ts) => new Date(ts).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const escI = (t) => String(t).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/[,;]/g, (c) => `\\${c}`);
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fitness-tracker//zh-Hant', 'BEGIN:VEVENT',
+    `UID:${w.id}@fitness-tracker`, `DTSTAMP:${utc(Date.now())}`, `DTSTART:${utc(w.startedAt)}`, `DTEND:${utc(w.endedAt || Date.now())}`,
+    `SUMMARY:${escI(ev.title)}`, ev.location ? `LOCATION:${escI(ev.location)}` : '', `DESCRIPTION:${escI(ev.notes)}`,
+    'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
+}
+// 必須在使用者點擊的當下同步呼叫（iOS 只允許使用者手勢觸發開啟其他 App）
+function addToCalendar(w) {
+  const cal = state.cal;
+  if (cal.mode === 'shortcut' && isIOS()) {
+    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(cal.name)}&input=text&text=${encodeURIComponent(JSON.stringify(calendarEvent(w)))}`;
+    w.calAt = Date.now(); saveWorkout(w);
+    if (window.DEMO) { console.log('[calendar]', url); return toast('測試版不會真的開啟捷徑'); }
+    location.href = url;
+    return;
+  }
+  if (window.DEMO) return toast('測試版無法下載檔案，正式版才能加入行事曆');
+  const blob = new Blob([icsFor(w)], { type: 'text/calendar' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `workout-${localStamp(w.startedAt).slice(0, 10)}.ics`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  w.calAt = Date.now(); saveWorkout(w);
+}
+const calBtnLabel = (w) => (w.calAt ? `${ic('calendar-check')}已加入行事曆 · 再加一次` : `${ic('calendar-plus')}加入行事曆`);
 
 // ---------- 部位 ----------
 const MUSCLES = ['胸', '背', '腿', '肩', '手臂', '核心', '其他'];
@@ -967,6 +1020,7 @@ function renderWorkoutDetail(id) {
     ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>
       ${en.plan ? `<div class="plan-line">${planText(en.plan)} · 實際 ${en.sets.length} 組</div>` : ''}${setsTable(en, true)}</div>`).join('')}
     ${w.endedAt ? `<button class="primary big" id="again" style="margin-bottom:12px">${ic('rotate-ccw')}再練一次（同樣動作與目標）</button>` : ''}
+    ${w.endedAt ? `<button class="big" id="cal" style="margin-bottom:12px">${calBtnLabel(w)}</button>` : ''}
     <p class="muted">點任一組可以修改或刪除。</p>
     <button class="danger" id="del">刪除這次訓練</button>`;
   app.oninput = null; app.onchange = null;
@@ -979,6 +1033,8 @@ function renderWorkoutDetail(id) {
   });
   const again = $('#again');
   if (again) again.onclick = () => repeatWorkout(w);
+  const cb = $('#cal');
+  if (cb) cb.onclick = () => { addToCalendar(w); cb.innerHTML = calBtnLabel(w); };
   $('#del').onclick = async () => {
     if (!(await confirmBox('確定要刪除這次訓練？刪除後無法復原。', '刪除', true))) return;
     await DB.del('workouts', id);
@@ -1190,6 +1246,21 @@ async function renderSettings() {
         return `<div class="list-item"><span>${ic('map-pin','pin')}${esc(l.name)} <span class="muted">${n} 次訓練</span></span>
           <span><button class="ghost" data-rename-loc="${l.id}">改名</button>${n || state.workouts.some((w) => w.locationId === l.id) ? '' : `<button class="ghost" style="color:var(--danger)" data-del-loc="${l.id}">刪除</button>`}</span></div>`;
       }).join('') : '<p class="muted">開始訓練時新增的地點會出現在這裡。</p>'}</div>
+    <div class="card"><b>${ic('calendar-plus')}行事曆</b>
+      <p class="muted">結束訓練或在訓練紀錄頁，可以把這次訓練（時間、地點、每組重量次數）加入行事曆。${isIOS() ? 'iPhone 需要先建立一個「捷徑」，只要設定一次。' : '這台裝置會下載 .ics 檔，用行事曆開啟即可。'}</p>
+      <label class="switch-row"><span>結束訓練時自動加入</span><input type="checkbox" id="cal-auto" ${state.cal.auto ? 'checked' : ''}></label>
+      ${isIOS() || window.DEMO ? `<p class="muted" style="margin:10px 0 4px">捷徑名稱（要和捷徑 App 裡的名稱一模一樣）</p>
+      <input type="text" id="cal-name" value="${esc(state.cal.name)}" autocomplete="off">
+      <details class="howto"><summary>如何建立捷徑（約 2 分鐘）</summary><ol>
+        <li>打開「捷徑」App，按右上角 <b>＋</b>，把捷徑命名為「<b>${esc(state.cal.name)}</b>」。</li>
+        <li>搜尋動作「<b>辭典</b>」，加入「<b>從輸入取得辭典</b>」（輸入選「捷徑輸入」）。</li>
+        <li>搜尋動作「<b>行程</b>」，加入「<b>加入新行程</b>」，點開箭頭展開所有欄位，每一欄都插入變數「辭典」，再點那個變數輸入鍵值：<br>
+          ・標題 → <code>title</code><br>
+          ・開始日期 → <code>start</code>　・結束日期 → <code>end</code>（如果日期沒帶進去，點變數把類型改成「日期」）<br>
+          ・位置 → <code>location</code>　・備忘錄 → <code>notes</code><br>
+          ・行事曆：選你想放的行事曆（建議另外建一個「健身」行事曆）</li>
+        <li>完成後，回到這裡打開任一筆訓練紀錄，按「加入行事曆」測試。第一次執行時捷徑會詢問行事曆權限，選「允許」。</li>
+      </ol><p class="muted">原理：App 會用 Apple 官方的捷徑網址（shortcuts://run-shortcut）把這次訓練的資料交給捷徑，由捷徑寫入行事曆。執行完可以點左上角「◀ 返回」回到 App。</p></details>` : ''}</div>
     <div class="card"><b>備份</b><p class="muted">資料只存在這台裝置上。建議定期匯出備份；換裝置時，在新裝置匯入同一個檔案即可。</p>
       <div class="row"><button class="grow" id="export">匯出備份</button><button class="grow" id="import">匯入備份</button></div>
       <input type="file" id="file" accept="application/json,.json" hidden></div>
@@ -1231,6 +1302,9 @@ async function renderSettings() {
       renderSettings();
     }
   };
+  $('#cal-auto').onchange = async (e) => { state.cal.auto = e.target.checked; await DB.setSetting('cal', state.cal); toast(state.cal.auto ? '已開啟：結束訓練時自動加入行事曆' : '已關閉自動加入'); };
+  const cn = $('#cal-name');
+  if (cn) cn.onchange = async () => { state.cal.name = cn.value.trim() || CAL_DEFAULT.name; await DB.setSetting('cal', state.cal); renderSettings(); };
   $('#export').onclick = exportData;
   $('#import').onclick = () => $('#file').click();
   $('#file').onchange = (e) => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; };
