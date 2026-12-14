@@ -1247,13 +1247,15 @@ async function renderSettings() {
       <label class="switch-row"><span>結束訓練時自動加入</span><input type="checkbox" id="cal-auto" ${state.cal.auto ? 'checked' : ''}></label>
       ${isIOS() || window.DEMO ? `<p class="muted" style="margin:10px 0 4px">捷徑名稱（要和捷徑 App 裡的名稱一模一樣）</p>
       <input type="text" id="cal-name" value="${esc(state.cal.name)}" autocomplete="off">
-      <details class="howto"><summary>如何建立捷徑（約 2 分鐘）</summary><ol>
+      <details class="howto"><summary>如何建立捷徑（約 3 分鐘，共 5 個動作）</summary><ol>
         <li>打開「捷徑」App，按右上角 <b>＋</b>，把捷徑命名為「<b>${esc(state.cal.name)}</b>」。</li>
         <li>搜尋動作「<b>辭典</b>」，加入「<b>從輸入取得辭典</b>」（輸入選「捷徑輸入」）。</li>
-        <li>搜尋動作「<b>行程</b>」，加入「<b>加入新行程</b>」，點開箭頭展開所有欄位，每一欄都插入變數「辭典」，再點那個變數輸入鍵值：<br>
-          ・標題 → <code>title</code><br>
-          ・開始日期 → <code>start</code>　・結束日期 → <code>end</code>（如果日期沒帶進去，點變數把類型改成「日期」）<br>
-          ・行事曆：選你想放的行事曆（建議另外建一個「健身」行事曆）</li>
+        <li>搜尋「<b>取得辭典值</b>」，加入 3 次，分別設定：取得「值」、鍵 <code>title</code>／<code>start</code>／<code>end</code>，來源都選「辭典」。<br>
+          <span class="muted">注意：不要去改變數的「變數名稱」，那會讓所有欄位一起改名。</span></li>
+        <li>搜尋「<b>行程</b>」，加入「<b>加入新行程</b>」，點藍色箭頭展開所有欄位，每一格用「選取變數」點對應的方塊：<br>
+          ・標題 → 第 1 個「取得辭典值」（title）<br>
+          ・開始日期 → 第 2 個（start）　・結束日期 → 第 3 個（end）<br>
+          ・行事曆：直接選你想放的行事曆（建議另外建一個「健身」行事曆）</li>
         <li>完成後，回到這裡打開任一筆訓練紀錄，按「加入行事曆」測試。第一次執行時捷徑會詢問行事曆權限，選「允許」。</li>
       </ol><p class="muted">原理：App 會用 Apple 官方的捷徑網址（shortcuts://run-shortcut）把這次訓練的資料交給捷徑，由捷徑寫入行事曆。執行完可以點左上角「◀ 返回」回到 App。</p></details>` : ''}</div>
     <div class="card"><b>備份</b><p class="muted">資料只存在這台裝置上。建議定期匯出備份；換裝置時，在新裝置匯入同一個檔案即可。</p>
