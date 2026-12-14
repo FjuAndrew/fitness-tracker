@@ -594,7 +594,7 @@ async function finishWorkout(w) {
 
 // ---------- 歷史 ----------
 // 歷史頁的畫面狀態（只存在記憶體）
-const hist = { period: 'week', month: null, day: null };
+const hist = { period: 'week', month: null, day: null, loc: '', ex: '', range: 'month' };
 // 地點顏色：依地點建立順序固定配色（顏色跟著地點走，不會因篩選改變）
 const LOC_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
 function locColor(id) {
@@ -614,11 +614,13 @@ function periodRange(period, offset = 0) {
   return [s.getTime(), new Date(s.getFullYear(), s.getMonth() + 1, 1).getTime()];
 }
 function periodStats(ws) {
-  const rests = ws.flatMap((w) => allSets(w).map((s) => s.restSec)).filter((r) => r != null);
+  // 有篩選動作時，組數、訓練量、休息只算那個動作的組
+  const setsOf = (w) => (hist.ex ? w.entries.filter((en) => en.exerciseId === hist.ex).flatMap((en) => en.sets) : allSets(w));
+  const rests = ws.flatMap((w) => setsOf(w).map((s) => s.restSec)).filter((r) => r != null);
   return {
     count: ws.length,
-    sets: ws.reduce((n, w) => n + allSets(w).length, 0),
-    volume: Math.round(ws.reduce((n, w) => n + volume(w, state.unit), 0)),
+    sets: ws.reduce((n, w) => n + setsOf(w).length, 0),
+    volume: Math.round(ws.reduce((n, w) => n + setsOf(w).reduce((v, s) => v + convert(s.weight, s.unit, state.unit) * s.reps, 0), 0)),
     dur: ws.length ? ws.reduce((n, w) => n + workoutDuration(w), 0) / ws.length : null,
     rest: rests.length ? rests.reduce((a, b) => a + b, 0) / rests.length : null,
   };
@@ -681,17 +683,37 @@ function calendarCard(ws) {
 function renderHistory() {
   app.onclick = null; app.oninput = null; app.onchange = null;
   if (!hist.month) { const n = new Date(); hist.month = new Date(n.getFullYear(), n.getMonth(), 1); }
-  const ws = finishedWorkouts();
+  const all = finishedWorkouts();
+  // 篩選：地點（'none' = 未指定地點）、動作
+  const ws = all.filter((w) => (!hist.loc || (hist.loc === 'none' ? !w.locationId : w.locationId === hist.loc))
+    && (!hist.ex || w.entries.some((en) => en.exerciseId === hist.ex && en.sets.length)));
   const y = hist.month.getFullYear(), mo = hist.month.getMonth();
   const list = hist.day
     ? ws.filter((w) => dayKey(w.startedAt) === hist.day)
-    : ws.filter((w) => w.startedAt >= hist.month.getTime() && w.startedAt < new Date(y, mo + 1, 1).getTime());
+    : hist.range === 'all' ? ws
+      : ws.filter((w) => w.startedAt >= hist.month.getTime() && w.startedAt < new Date(y, mo + 1, 1).getTime());
   const [, dm, dd] = (hist.day || '').split('-');
+  const usedLoc = new Set(all.map((w) => w.locationId || 'none'));
+  const usedEx = new Set(all.flatMap((w) => w.entries.filter((en) => en.sets.length).map((en) => en.exerciseId)));
+  const filtered = hist.loc || hist.ex;
   app.innerHTML = `<h1>歷史紀錄</h1>
+    ${all.length ? `<div class="card filters">
+      <div class="loc-tabs" style="margin-top:0">
+        <button class="chip ${hist.loc ? '' : 'on'}" data-floc="">全部地點</button>
+        ${[...state.locations].filter((l) => usedLoc.has(l.id)).map((l) => `<button class="chip ${hist.loc === l.id ? 'on' : ''}" data-floc="${l.id}"><i class="sw" style="background:${locColor(l.id)}"></i>${esc(l.name)}</button>`).join('')}
+        ${usedLoc.has('none') ? `<button class="chip ${hist.loc === 'none' ? 'on' : ''}" data-floc="none">未指定地點</button>` : ''}
+      </div>
+      <div class="row" style="margin-top:10px"><select id="fex" aria-label="依動作篩選">
+        <option value="">全部動作</option>
+        ${[...state.exercises].filter((e) => usedEx.has(e.id)).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')).map((e) => `<option value="${e.id}" ${hist.ex === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}
+      </select>${filtered ? '<button class="ghost" id="fclear">清除篩選</button>' : ''}</div>
+      ${filtered ? '<p class="muted" style="margin:8px 0 0;font-size:13px">摘要、月曆和清單都只計算符合篩選的訓練；選了動作時，組數、訓練量和休息只算該動作</p>' : ''}
+    </div>` : ''}
     ${summaryCard(ws)}
     ${calendarCard(ws)}
-    <div class="row between"><h2>${hist.day ? `${dm}/${dd} 的訓練` : `${mo + 1} 月的訓練`}（${list.length}）</h2>
-      ${hist.day ? '<button class="ghost" id="all-month">看整個月</button>' : ''}</div>
+    <div class="row between"><h2>${hist.day ? `${dm}/${dd} 的訓練` : hist.range === 'all' ? '全部訓練' : `${mo + 1} 月的訓練`}（${list.length}）</h2>
+      ${hist.day ? '<button class="ghost" id="all-month">看整個月</button>'
+        : `<button class="ghost" id="range">${hist.range === 'all' ? '只看這個月' : '看全部時間'}</button>`}</div>
     <div class="card">${list.length ? list.map((w) => `<a class="list-item" href="#workout-${w.id}">
       <div><b>${fmtDate(w.startedAt)}</b> <span class="muted">${fmtTime(w.startedAt)}</span><br>${workoutSummaryLine(w)}</div><span>›</span></a>`).join('')
       : `<p class="muted">${ws.length ? '這段時間沒有訓練紀錄。' : '還沒有完成的訓練。'}</p>`}</div>`;
@@ -702,7 +724,14 @@ function renderHistory() {
     if (mb) { hist.month = new Date(y, mo + Number(mb.dataset.mon), 1); hist.day = null; return renderHistory(); }
     const d = e.target.closest('[data-day]');
     if (d) { hist.day = hist.day === d.dataset.day ? null : d.dataset.day; return renderHistory(); }
-    if (e.target.closest('#all-month')) { hist.day = null; renderHistory(); }
+    if (e.target.closest('#all-month')) { hist.day = null; return renderHistory(); }
+    if (e.target.closest('#range')) { hist.range = hist.range === 'all' ? 'month' : 'all'; return renderHistory(); }
+    const fl = e.target.closest('[data-floc]');
+    if (fl) { hist.loc = fl.dataset.floc; hist.day = null; return renderHistory(); }
+    if (e.target.closest('#fclear')) { hist.loc = ''; hist.ex = ''; hist.day = null; return renderHistory(); }
+  };
+  app.onchange = (e) => {
+    if (e.target.id === 'fex') { hist.ex = e.target.value; hist.day = null; renderHistory(); }
   };
 }
 function renderWorkoutDetail(id) {
@@ -714,6 +743,7 @@ function renderWorkoutDetail(id) {
     <p class="muted">${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
     ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>
       ${en.plan ? `<div class="plan-line">${planText(en.plan)} · 實際 ${en.sets.length} 組</div>` : ''}${setsTable(en, true)}</div>`).join('')}
+    ${w.endedAt ? '<button class="primary big" id="again" style="margin-bottom:12px">↻ 再練一次（同樣動作與目標）</button>' : ''}
     <p class="muted">點任一組可以修改或刪除。</p>
     <button class="danger" id="del">刪除這次訓練</button>`;
   app.oninput = null; app.onchange = null;
@@ -724,12 +754,30 @@ function renderWorkoutDetail(id) {
   $('#loc').onclick = () => pickLocation(w.locationId || null, async (locationId) => {
     w.locationId = locationId; await saveWorkout(w); renderWorkoutDetail(id);
   });
+  const again = $('#again');
+  if (again) again.onclick = () => repeatWorkout(w);
   $('#del').onclick = async () => {
     if (!(await confirmBox('確定要刪除這次訓練？刪除後無法復原。', '刪除', true))) return;
     await DB.del('workouts', id);
     state.workouts = state.workouts.filter((x) => x.id !== id);
     location.hash = '#history';
   };
+}
+
+// 以某次訓練為範本開新訓練：同地點、同動作，目標＝當次實際做的（組數、最重一組的重量與次數）
+async function repeatWorkout(src) {
+  if (activeWorkout()) return toast('目前有進行中的訓練，請先結束它');
+  const items = src.entries.filter((en) => en.sets.length).map((en) => {
+    const top = en.sets.reduce((a, b) => (convert(b.weight, b.unit, 'kg') > convert(a.weight, a.unit, 'kg') ? b : a));
+    const plan = en.plan || { sets: en.sets.length, weight: top.weight, unit: top.unit, reps: top.reps };
+    return { exerciseId: en.exerciseId, plan };
+  });
+  const ok = await confirmBox(`用這次的內容開始新訓練？\n${items.map((it) => `${exName(it.exerciseId)}：${it.plan.sets} 組 × ${fmtNum(it.plan.weight)} ${it.plan.unit} × ${it.plan.reps} 下`).join('\n')}`, '開始訓練');
+  if (!ok) return;
+  await saveWorkout({ id: uid(), startedAt: Date.now(), endedAt: null, locationId: src.locationId || null, note: '',
+    entries: items.map((it) => ({ id: uid(), exerciseId: it.exerciseId, plan: { ...it.plan }, sets: [] })) });
+  state.drafts = {};
+  location.hash = '#train';
 }
 
 // ---------- 動作 ----------
@@ -912,7 +960,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.6</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v0.7</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
