@@ -1,5 +1,5 @@
 // 離線快取：改了檔案就把版本號加一，手機才會抓到新版
-const CACHE = 'fitness-v7';
+const CACHE = 'fitness-v8';
 const ASSETS = [
   './', 'index.html', 'style.css', 'db.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',

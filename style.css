@@ -138,3 +138,11 @@ button.end { background: var(--danger); color: #fff; font-weight: 700; }
   padding: 10px; flex: 1; min-width: 0; font-size: 16px; }
 .chip .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 .modal p { white-space: pre-line; }
+
+/* 部位 */
+.muscle-pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 14px; }
+.bars { margin-top: 10px; display: grid; gap: 8px; }
+.bar-row { display: grid; grid-template-columns: 3em minmax(0, 1fr) 3.6em; align-items: center; gap: 8px; font-size: 14px; }
+.bar-row .bt { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; }
+.bar-row .bt i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
+.bar-row .bv { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

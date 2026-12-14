@@ -598,6 +598,39 @@ async function finishWorkout(w) {
   });
 }
 
+// ---------- 部位 ----------
+const MUSCLES = ['胸', '背', '腿', '肩', '手臂', '核心', '其他'];
+// 依動作名稱自動判斷部位（使用者可以在動作頁改）；順序有意義：先比對較明確的關鍵字
+const MUSCLE_GUESS = [
+  ['腿', ['深蹲', '腿推', '腿屈', '腿伸', '弓箭步', '分腿', '臀', '小腿', '腿']],
+  ['背', ['硬舉', '划船', '引體', '下拉', '背', '聳肩']],
+  ['胸', ['臥推', '胸', '飛鳥', '夾胸', '伏地挺身', '撐體']],
+  ['肩', ['肩推', '推舉', '側平舉', '前平舉', '後三角', '肩', '面拉']],
+  ['手臂', ['彎舉', '二頭', '三頭', '臂', '屈伸', '錘式']],
+  ['核心', ['捲腹', '棒式', '腹', '核心', '舉腿', '俄羅斯轉體']],
+];
+function guessMuscle(name) {
+  for (const [m, keys] of MUSCLE_GUESS) if (keys.some((k) => name.includes(k))) return m;
+  return '其他';
+}
+const muscleOf = (ex) => (ex ? ex.muscle || guessMuscle(ex.name) : '其他');
+function muscleCard(ws) {
+  if (hist.ex) return ''; // 已篩選單一動作時，部位分布沒有意義
+  const [a, b] = periodRange(hist.period);
+  const count = Object.fromEntries(MUSCLES.map((m) => [m, 0]));
+  for (const w of ws) if (w.startedAt >= a && w.startedAt < b) {
+    for (const en of w.entries) count[muscleOf(state.exercises.find((e) => e.id === en.exerciseId))] += en.sets.length;
+  }
+  const total = Object.values(count).reduce((x, y) => x + y, 0);
+  const max = Math.max(1, ...Object.values(count));
+  const label = hist.period === 'week' ? '本週' : '本月';
+  return `<div class="card"><div class="row between"><b>${label}部位分布</b><span class="muted">共 ${total} 組</span></div>
+    ${total ? `<div class="bars">${MUSCLES.filter((m) => m !== '其他' || count[m]).map((m) => `<div class="bar-row">
+      <span class="bl">${m}</span><span class="bt"><i style="width:${(count[m] / max) * 100}%"></i></span><span class="bv">${count[m]} 組</span></div>`).join('')}</div>
+      <p class="muted" style="margin:8px 0 0;font-size:13px">每個動作算一個主要部位，可在「動作」頁修改</p>`
+      : `<p class="muted">${label}還沒有訓練。</p>`}</div>`;
+}
+
 // ---------- 個人紀錄（PR） ----------
 // 依時間順序走過所有已完成的訓練，同一動作「在同一地點」比以前更重（或同重量做更多下）就算破紀錄。
 // 每個動作在每個地點的第一次只當作基準，不算 PR。
@@ -759,6 +792,7 @@ function renderHistory() {
       ${filtered ? '<p class="muted" style="margin:8px 0 0;font-size:13px">摘要、月曆和清單都只計算符合篩選的訓練；選了動作時，組數、訓練量和休息只算該動作</p>' : ''}
     </div>` : ''}
     ${summaryCard(ws)}
+    ${muscleCard(ws)}
     ${calendarCard(ws)}
     ${prCard(computePRs().filter((p) => (!hist.loc || (hist.loc === 'none' ? !p.locationId : p.locationId === hist.loc)) && (!hist.ex || p.exerciseId === hist.ex)))}
     <div class="row between"><h2>${hist.day ? `${dm}/${dd} 的訓練` : hist.range === 'all' ? '全部訓練' : `${mo + 1} 月的訓練`}（${list.length}）</h2>
@@ -837,10 +871,11 @@ function renderExercises() {
   const counts = {};
   for (const w of state.workouts) for (const en of w.entries) if (en.sets.length) counts[en.exerciseId] = (counts[en.exerciseId] || 0) + 1;
   const list = [...state.exercises].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+  const groups = MUSCLES.map((m) => [m, list.filter((e) => muscleOf(e) === m)]).filter(([, l]) => l.length);
   app.innerHTML = `<h1>動作</h1>
-    <div class="card">${list.length ? list.map((e) => `<a class="list-item" href="#exercise-${e.id}">
-      <span>${esc(e.name)}</span><span class="muted">${counts[e.id] || 0} 次訓練 ›</span></a>`).join('')
-      : '<p class="muted">開始訓練時新增的動作會出現在這裡。</p>'}</div>`;
+    ${list.length ? groups.map(([m, l]) => `<h2>${m}</h2><div class="card">${l.map((e) => `<a class="list-item" href="#exercise-${e.id}">
+      <span>${esc(e.name)}</span><span class="muted">${counts[e.id] || 0} 次訓練 ›</span></a>`).join('')}</div>`).join('')
+      : '<div class="card"><p class="muted">開始訓練時新增的動作會出現在這裡。</p></div>'}`;
 }
 function renderExerciseDetail(id) {
   const ex = state.exercises.find((e) => e.id === id);
@@ -871,6 +906,8 @@ function renderExerciseDetail(id) {
     </div>`;
   app.innerHTML = `<a href="#exercises">‹ 動作</a>
     <div class="row between"><h1>${esc(ex.name)}</h1><button class="ghost" id="rename">改名</button></div>
+    <div class="muscle-pick"><span class="muted">部位</span>${MUSCLES.map((m) => `<button class="chip ${muscleOf(ex) === m ? 'on' : ''}" data-muscle="${m}">${m}</button>`).join('')}
+      ${ex.muscle ? '' : '<span class="muted" style="font-size:13px">（依名稱自動判斷，點選可修改）</span>'}</div>
     ${groups.length ? `<div class="card"><b>重量趨勢</b><span class="muted">（每次訓練最重的一組，${state.unit}）</span>
       ${groups.length > 1 ? `<div class="loc-tabs" id="loc-tabs">${groups.map((g, i) => `<button class="chip ${i ? '' : 'on'}" data-go="${i}">${esc(g.name)}</button>`).join('')}</div>
         <p class="muted" style="margin:4px 0 0;font-size:13px">左右滑動切換地點</p>` : ''}
@@ -879,6 +916,10 @@ function renderExerciseDetail(id) {
       <div><b>${fmtDate(w.startedAt)}</b>${w.locationId ? ` <span class="muted">📍${esc(locName(w.locationId))}</span>` : ''}<br><span class="muted">${sets.map(fmtSet).join('、')}</span></div><span>›</span></a>`).join('')
       : '<p class="muted">還沒有這個動作的紀錄。</p>'}</div>
     ${sessions.length ? '' : '<button class="danger" id="del">刪除這個動作</button>'}`;
+  app.onclick = async (e) => {
+    const mb = e.target.closest('[data-muscle]');
+    if (mb) { ex.muscle = mb.dataset.muscle; await saveExercise(ex); renderExerciseDetail(id); }
+  };
   groups.forEach((g, i) => {
     // 每次訓練取最重的一組，換算成目前單位
     const pts = g.sessions.map(({ w, sets }) => {
@@ -1011,7 +1052,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.8</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v0.9</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
