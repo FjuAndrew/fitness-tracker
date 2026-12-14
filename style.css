@@ -148,10 +148,11 @@ button.end { background: var(--danger); color: #fff; font-weight: 700; }
 .bar-row .bv { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* 開始／完成一組、單位切換 */
-button.go { background: #2563eb; color: #fff; font-weight: 700; }
+button.go { background: transparent; color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 700; }
 .sub { margin-top: 6px; font-size: 13px; }
 .sub .ghost { font-size: 13px; }
-.rest-banner.working { background: #1d4ed8; }
+.rest-banner.working { background: var(--line); }
+.rest-banner.working b { color: var(--accent); }
 .wheel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .unit-toggle { display: inline-flex; gap: 4px; flex: none; }
 .unit-toggle .chip { padding: 4px 10px; font-size: 13px; }

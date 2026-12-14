@@ -166,7 +166,7 @@ function confirmBox(message, okText = '確定', danger = false) {
 function toast(msg) {
   const t = document.createElement('div');
   t.textContent = msg;
-  t.style.cssText = 'position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:999px;z-index:30;font-size:14px';
+  t.style.cssText = 'position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:999px;z-index:30;font-size:14px';
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 1800);
 }
@@ -394,12 +394,14 @@ function renderActive() {
     }).join('')}
     <button class="big" id="add-ex">＋ 新增動作</button>`;
 
-  $('#add-ex').onclick = () => pickExercise((exId) => setupPlan(w, null, exId, async (plan, unit) => {
-    w.entries.push({ id: uid(), exerciseId: exId, unit, plan, sets: [] });
+  // 選了動作就直接加入；單位沿用這個動作上次（同地點優先）用的單位。目標可之後在卡片上「設定目標」
+  $('#add-ex').onclick = () => pickExercise(async (exId) => {
+    const prev = previousSets(exId, w);
+    w.entries.push({ id: uid(), exerciseId: exId, unit: prev?.sets[0]?.unit || state.unit, plan: null, sets: [] });
     await saveWorkout(w);
     renderActive();
     window.scrollTo(0, document.body.scrollHeight);
-  }));
+  });
   $('#finish').onclick = () => finishWorkout(w);
   $('#loc').onclick = () => pickLocation(w.locationId || null, async (locationId) => {
     w.locationId = locationId;
