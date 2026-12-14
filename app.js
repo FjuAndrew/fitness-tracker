@@ -752,13 +752,9 @@ const CAL_DEFAULT = { auto: false, mode: 'shortcut', name: '健身加入行事�
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const p2 = (n) => String(n).padStart(2, '0');
 const localStamp = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+// 行事曆只放「地點 健身」＋時間（使用者指定，不放動作明細）
 function calendarEvent(w) {
-  const ens = w.entries.filter((en) => en.sets.length);
-  const names = ens.map((en) => exName(en.exerciseId));
-  const notes = ens.map((en) => `${exName(en.exerciseId)}：${en.sets.map(fmtSet).join('、')}`)
-    .concat('', `共 ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))} · 訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}`).join('\n');
-  return { title: `健身：${names.join('、')}`, start: localStamp(w.startedAt), end: localStamp(w.endedAt || Date.now()),
-    location: w.locationId ? locName(w.locationId) : '', notes };
+  return { title: w.locationId ? `${locName(w.locationId)} 健身` : '健身', start: localStamp(w.startedAt), end: localStamp(w.endedAt || Date.now()) };
 }
 function icsFor(w) {
   const ev = calendarEvent(w);
@@ -766,7 +762,7 @@ function icsFor(w) {
   const escI = (t) => String(t).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/[,;]/g, (c) => `\\${c}`);
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fitness-tracker//zh-Hant', 'BEGIN:VEVENT',
     `UID:${w.id}@fitness-tracker`, `DTSTAMP:${utc(Date.now())}`, `DTSTART:${utc(w.startedAt)}`, `DTEND:${utc(w.endedAt || Date.now())}`,
-    `SUMMARY:${escI(ev.title)}`, ev.location ? `LOCATION:${escI(ev.location)}` : '', `DESCRIPTION:${escI(ev.notes)}`,
+    `SUMMARY:${escI(ev.title)}`,
     'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
 }
 // 必須在使用者點擊的當下同步呼叫（iOS 只允許使用者手勢觸發開啟其他 App）
@@ -1247,7 +1243,7 @@ async function renderSettings() {
           <span><button class="ghost" data-rename-loc="${l.id}">改名</button>${n || state.workouts.some((w) => w.locationId === l.id) ? '' : `<button class="ghost" style="color:var(--danger)" data-del-loc="${l.id}">刪除</button>`}</span></div>`;
       }).join('') : '<p class="muted">開始訓練時新增的地點會出現在這裡。</p>'}</div>
     <div class="card"><b>${ic('calendar-plus')}行事曆</b>
-      <p class="muted">結束訓練或在訓練紀錄頁，可以把這次訓練（時間、地點、每組重量次數）加入行事曆。${isIOS() ? 'iPhone 需要先建立一個「捷徑」，只要設定一次。' : '這台裝置會下載 .ics 檔，用行事曆開啟即可。'}</p>
+      <p class="muted">結束訓練或在訓練紀錄頁，可以把這次訓練加入行事曆，內容是「地點 健身」和訓練的起訖時間。${isIOS() ? 'iPhone 需要先建立一個「捷徑」，只要設定一次。' : '這台裝置會下載 .ics 檔，用行事曆開啟即可。'}</p>
       <label class="switch-row"><span>結束訓練時自動加入</span><input type="checkbox" id="cal-auto" ${state.cal.auto ? 'checked' : ''}></label>
       ${isIOS() || window.DEMO ? `<p class="muted" style="margin:10px 0 4px">捷徑名稱（要和捷徑 App 裡的名稱一模一樣）</p>
       <input type="text" id="cal-name" value="${esc(state.cal.name)}" autocomplete="off">
@@ -1257,7 +1253,6 @@ async function renderSettings() {
         <li>搜尋動作「<b>行程</b>」，加入「<b>加入新行程</b>」，點開箭頭展開所有欄位，每一欄都插入變數「辭典」，再點那個變數輸入鍵值：<br>
           ・標題 → <code>title</code><br>
           ・開始日期 → <code>start</code>　・結束日期 → <code>end</code>（如果日期沒帶進去，點變數把類型改成「日期」）<br>
-          ・位置 → <code>location</code>　・備忘錄 → <code>notes</code><br>
           ・行事曆：選你想放的行事曆（建議另外建一個「健身」行事曆）</li>
         <li>完成後，回到這裡打開任一筆訓練紀錄，按「加入行事曆」測試。第一次執行時捷徑會詢問行事曆權限，選「允許」。</li>
       </ol><p class="muted">原理：App 會用 Apple 官方的捷徑網址（shortcuts://run-shortcut）把這次訓練的資料交給捷徑，由捷徑寫入行事曆。執行完可以點左上角「◀ 返回」回到 App。</p></details>` : ''}</div>
