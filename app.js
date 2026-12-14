@@ -27,6 +27,27 @@ function fmtTime(ts) {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
+// ===== 圖示 =====
+// 線條圖示取自 Lucide（ISC 授權，https://lucide.dev）：24×24、2px 線寬、圓角端點，整套風格一致
+const ICONS = {
+  'dumbbell': '<path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/>',
+  'calendar-days': '<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/>',
+  'clipboard-list': '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  'settings': '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
+  'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  'trophy': '<path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/>',
+  'target': '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  'play': '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
+  'check': '<path d="M20 6 9 17l-5-5"/>',
+  'chevron-left': '<path d="m15 18-6-6 6-6"/>',
+  'chevron-right': '<path d="m9 18 6-6-6-6"/>',
+  'party-popper': '<path d="M10 2.015a3 3 0 0 1 .836 3.216"/><path d="M14.53 8.849c0-.798.37-1.596 1.755-1.596 1.126 0 1.855-.515 1.855-1.684C18.153 2.948 20.6 2 22 2"/><path d="M15 2h.01"/><path d="M21 16h.01"/><path d="M22 11.764a3 3 0 0 0-4.246.247"/><path d="M22 7h.01"/><path d="M3.828 15.828 8.13 20.13"/><path d="m5.46 11.462 7.001 7"/><path d="M6 3h.01"/><path d="M6.591 8.465a1 1 0 0 1 1.585-.249l7.595 7.454a1 1 0 0 1-.341 1.646l-12.134 4.68A1 1 0 0 1 2 20.713L6.54 8.579z"/>',
+  'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  'plus': '<path d="M5 12h14"/><path d="M12 5v14"/>',
+};
+const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
 const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`);
 
 // ---------- 狀態 ----------
@@ -114,7 +135,7 @@ function previousSets(exerciseId, current) {
 // 「上次」的顯示：第一行日期與地點，第二行重量×次數
 function prevBlock(prev) {
   if (!prev) return '<div class="prev muted">上次：無紀錄</div>';
-  const loc = prev.workout.locationId ? ` · 📍${esc(locName(prev.workout.locationId))}` : '';
+  const loc = prev.workout.locationId ? ` · ${ic('map-pin','pin')}${esc(locName(prev.workout.locationId))}` : '';
   return `<div class="prev muted">上次 ${fmtDate(prev.workout.startedAt)}${loc}${prev.otherLocation ? '<span class="warn">（此地點還沒做過，顯示其他地點）</span>' : ''}
     <div class="prev-sets">${prev.sets.map(fmtSet).join('、')}</div></div>`;
 }
@@ -190,9 +211,10 @@ function confirmBox(message, okText = '確定', danger = false) {
     });
   });
 }
-function toast(msg) {
+function toast(msg, icon) {
   const t = document.createElement('div');
   t.textContent = msg;
+  if (icon) t.insertAdjacentHTML('afterbegin', ic(icon));
   t.className = 'toast';
   document.body.appendChild(t);
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 250); }, 1600);
@@ -244,8 +266,8 @@ window.addEventListener('hashchange', navigate);
 // ---------- 首頁 ----------
 function workoutSummaryLine(w, prCount = 0) {
   const names = [...new Set(w.entries.filter((en) => en.sets.length).map((en) => exName(en.exerciseId)))];
-  const loc = w.locationId ? `📍${esc(locName(w.locationId))} · ` : '';
-  return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}${prCount ? ` · 🏆${prCount}` : ''}<br><span class="muted">${esc(names.join('、'))}</span>`;
+  const loc = w.locationId ? `${ic('map-pin','pin')}${esc(locName(w.locationId))} · ` : '';
+  return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}${prCount ? ` · <span class="nw">${ic('trophy','gold')}${prCount}</span>` : ''}<br><span class="muted">${esc(names.join('、'))}</span>`;
 }
 function renderHome() {
   app.onclick = null; app.oninput = null; app.onchange = null;
@@ -253,11 +275,11 @@ function renderHome() {
   const prN = prCountMap();
   app.innerHTML = `
     <h1>健身紀錄</h1>
-    <button class="primary big" id="start">開始訓練</button>
+    <button class="primary big" id="start">${ic('play','solid')}開始訓練</button>
     ${window.DEMO && !state.workouts.length ? '<button class="big" id="seed" style="margin-top:10px">載入範例資料（測試用）</button>' : ''}
     <h2>最近訓練</h2>
     <div class="card">${recent.length ? recent.map((w) => `
-      <a class="list-item" href="#workout-${w.id}"><div><b>${fmtDate(w.startedAt)}</b><br>${workoutSummaryLine(w, prN[w.id])}</div><span>›</span></a>`).join('')
+      <a class="list-item" href="#workout-${w.id}"><div><b>${fmtDate(w.startedAt)}</b><br>${workoutSummaryLine(w, prN[w.id])}</div>${ic('chevron-right','chev')}</a>`).join('')
       : '<p class="muted">還沒有紀錄，按上面的按鈕開始第一次訓練吧。</p>'}</div>`;
   const seed = $('#seed');
   if (seed) seed.onclick = async () => { await loadSampleData(); route(); };
@@ -275,7 +297,7 @@ function vsPlan(p, s) {
   if (Math.abs(diff) < 0.05) return '';
   return diff > 0 ? ' <span class="up">↑</span>' : ' <span class="down">↓</span>';
 }
-const planText = (p) => `🎯 目標 ${p.sets} 組 × ${fmtNum(p.weight)} ${p.unit} × ${p.reps} 下`;
+const planText = (p) => `${ic('target')}目標 ${p.sets} 組 × ${fmtNum(p.weight)} ${p.unit} × ${p.reps} 下`;
 // 輸入框變動時，即時更新還沒做的組
 function updatePending(entryId) {
   const d = state.drafts[entryId];
@@ -291,7 +313,7 @@ function setsTable(entry, editable) {
   // 還沒做的組跟著目前輸入框的數值走：第一組調整重量後，後面的組自動沿用
   const d = pending ? state.drafts[entry.id] : null;
   const pendRows = Array.from({ length: pending }, (_, k) => `<tr class="pending"><td>${entry.sets.length + k + 1}</td>
-    <td data-pw="${entry.id}">${esc(d?.weight ?? '')} ${entryUnit(entry)}</td><td data-pr="${entry.id}">${esc(d?.reps ?? '')}</td><td colspan="2">${k === 0 ? '▶ 下一組' : '待完成'}</td></tr>`).join('');
+    <td data-pw="${entry.id}">${esc(d?.weight ?? '')} ${entryUnit(entry)}</td><td data-pr="${entry.id}">${esc(d?.reps ?? '')}</td><td colspan="2">${k === 0 ? `${ic('play','solid')}下一組` : '待完成'}</td></tr>`).join('');
   return `<table class="sets"><tr><th>#</th><th>重量</th><th>次數</th><th>組間休息</th><th>做組／時間</th></tr>
     ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}">
       <td>${i + 1}</td><td>${fmtNum(s.weight)} ${s.unit}${vsPlan(entry.plan, s)}</td><td>${s.reps}</td>
@@ -411,7 +433,7 @@ function renderActive() {
   app.innerHTML = `
     <div class="row between"><h1>訓練中 <span class="muted" data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></h1>
       <button class="end" id="finish">結束</button></div>
-    <button class="chip" id="loc" style="margin:-6px 0 12px">📍 ${w.locationId ? esc(locName(w.locationId)) : '未指定地點'} ›</button>
+    <button class="chip" id="loc" style="margin:-6px 0 12px">${ic('map-pin')}${w.locationId ? esc(locName(w.locationId)) : '未指定地點'}${ic('chevron-right','chev')}</button>
     ${w.pending ? `<div class="rest-banner working"><span>${esc(exName(entryById(w.pending.entryId)?.exerciseId))} 這組進行中</span><b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b></div>`
       : last ? `<div class="rest-banner"><span>休息中</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>` : ''}
     ${w.entries.map((en) => {
@@ -423,7 +445,7 @@ function renderActive() {
         <div class="row between"><b>${esc(exName(en.exerciseId))}</b>
           <span>${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}
           <button class="ghost" data-edit-plan="${en.id}">${p ? '修改目標' : '設定目標'}</button></span></div>
-        ${p ? `<div class="plan-line">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ' ✅' : ''}</div>` : ''}
+        ${p ? `<div class="plan-line">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ic('circle-check','ok') : ''}</div>` : ''}
         ${prevBlock(prev)}
         ${setsTable(en, true)}
         ${weightWheel(en.id, d.weight, entryUnit(en))}
@@ -432,17 +454,17 @@ function renderActive() {
           const n = en.sets.length + 1;
           const of = p && !doneAll ? `（共 ${p.sets} 組）` : '';
           if (w.pending?.entryId === en.id) {
-            return `<button class="primary big" data-complete="${en.id}">✓ 完成第 ${n} 組${of}</button>
+            return `<button class="primary big" data-complete="${en.id}">${ic('check')}完成第 ${n} 組${of}</button>
               <div class="row between sub"><span class="muted">按下開始後已過 <b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b></span>
               <button class="ghost" data-cancel-start="1">取消開始</button></div>`;
           }
-          return `<button class="${doneAll ? '' : 'go'} big" data-start="${en.id}">▶ ${doneAll ? '加做' : '開始'}第 ${n} 組${of}</button>
+          return `<button class="${doneAll ? '' : 'go'} big" data-start="${en.id}">${ic(doneAll ? 'plus' : 'play', doneAll ? '' : 'solid')}${doneAll ? '加做' : '開始'}第 ${n} 組${of}</button>
             <div class="row between sub"><span class="muted">開始做時按，休息才準</span>
             <button class="ghost" data-complete="${en.id}">直接記錄完成</button></div>`;
         })()}
       </div>`;
     }).join('')}
-    <button class="big" id="add-ex">＋ 新增動作</button>`;
+    <button class="big" id="add-ex">${ic('plus')}新增動作</button>`;
 
   // 選了動作就直接加入；單位沿用這個動作上次（同地點優先）用的單位。目標可之後在卡片上「設定目標」
   $('#add-ex').onclick = () => pickExercise(async (exId) => {
@@ -543,7 +565,7 @@ async function completeSet(w, entryId) {
   haptic(15);
   const newId = entry.sets[entry.sets.length - 1].id;
   document.querySelector(`tr[data-set="${newId}"]`)?.classList.add('just');
-  toast('已記錄 ✓');
+  toast('已記錄', 'check');
 }
 function editSet(w, entryId, setId, rerender) {
   const entry = w.entries.find((en) => en.id === entryId);
@@ -579,8 +601,8 @@ function pickExercise(onPick) {
       const term = q.value.trim();
       const items = exercisesByRecent().filter((e) => e.name.toLowerCase().includes(term.toLowerCase()));
       const exact = state.exercises.some((e) => e.name === term);
-      list.innerHTML = (term && !exact ? `<button class="primary" style="width:100%;margin-bottom:8px" data-new="1">＋ 新增「${esc(term)}」</button>` : '')
-        + (items.length ? items.map((e) => `<a class="list-item" href="javascript:void 0" data-id="${e.id}">${esc(e.name)}<span>›</span></a>`).join('')
+      list.innerHTML = (term && !exact ? `<button class="primary" style="width:100%;margin-bottom:8px" data-new="1">${ic('plus')}新增「${esc(term)}」</button>` : '')
+        + (items.length ? items.map((e) => `<a class="list-item" href="javascript:void 0" data-id="${e.id}">${esc(e.name)}${ic('chevron-right','chev')}</a>`).join('')
           : (term ? '' : '<p class="muted">還沒有動作，在上面輸入名稱新增。</p>'));
     };
     q.oninput = draw;
@@ -611,7 +633,7 @@ function pickLocation(current, onPick) {
       <button class="primary" id="addloc" style="flex:none;white-space:nowrap">新增</button></div>
     <button class="ghost" style="width:100%;margin-top:8px" data-loc="">${isNew ? '不指定地點，直接開始' : '不指定地點'}</button>`, (m) => {
     $('#loc-list', m).innerHTML = locationsByRecent().map((l) => `<a class="list-item" href="javascript:void 0" data-loc="${l.id}">
-      <span>📍 ${esc(l.name)}</span><span class="muted">${l.id === current ? '目前 ✓' : '›'}</span></a>`).join('')
+      <span>${ic('map-pin','pin')}${esc(l.name)}</span><span class="muted">${l.id === current ? `目前${ic('check')}` : ic('chevron-right','chev')}</span></a>`).join('')
       || '<p class="muted">還沒有地點，在下面輸入名稱新增。</p>';
     const add = async () => {
       const name = $('#newloc', m).value.trim();
@@ -698,7 +720,7 @@ async function finishWorkout(w) {
   state.drafts = {};
   const rests = allSets(w).map((s) => s.restSec).filter((r) => r != null);
   const avgRest = rests.length ? rests.reduce((a, b) => a + b, 0) / rests.length : null;
-  openModal(`<h2>🎉 訓練完成</h2>
+  openModal(`<h2>${ic('party-popper','gold')}訓練完成</h2>
     <div class="stats">
       <div class="stat"><span class="muted">總時間</span><b>${fmtDur(workoutDuration(w))}</b></div>
       <div class="stat"><span class="muted">總組數</span><b>${n}</b></div>
@@ -707,7 +729,7 @@ async function finishWorkout(w) {
     </div>
     ${(() => {
       const mine = computePRs().filter((p) => p.w.id === w.id);
-      return mine.length ? `<div class="card" style="margin:12px 0 0;background:var(--bg)"><b>🏆 破紀錄！</b>
+      return mine.length ? `<div class="card" style="margin:12px 0 0;background:var(--bg)"><b>${ic('trophy','gold')}破紀錄！</b>
         ${mine.map((p) => `<div style="margin-top:6px">${esc(exName(p.exerciseId))} <b>${fmtSet(p.set)}</b> <span class="muted">（前紀錄 ${fmtSet(p.prev)}）</span></div>`).join('')}</div>` : '';
     })()}
     <button class="primary big" style="margin-top:14px" id="ok">好</button>`, (m) => {
@@ -782,11 +804,11 @@ function prCountMap() {
 function prCard(prs) {
   if (!prs.length) return '';
   const shown = hist.prAll ? prs : prs.slice(0, 5);
-  return `<div class="card"><div class="row between"><b>🏆 個人紀錄</b><span class="muted">${prs.length} 次破紀錄</span></div>
+  return `<div class="card"><div class="row between"><b>${ic('trophy','gold')}個人紀錄</b><span class="muted">${prs.length} 次破紀錄</span></div>
     <p class="muted" style="margin:4px 0 6px;font-size:13px">同一地點、同一動作比以前更重（或同重量做更多下）</p>
     ${shown.map((p) => `<a class="list-item pr" href="#workout-${p.w.id}"><div>
       <b>${esc(exName(p.exerciseId))} ${fmtSet(p.set)}</b>
-      <br><span class="muted">${fmtDate(p.w.startedAt)}${p.locationId ? ` · 📍${esc(locName(p.locationId))}` : ''} · 前紀錄 ${fmtSet(p.prev)}</span></div><span>›</span></a>`).join('')}
+      <br><span class="muted">${fmtDate(p.w.startedAt)}${p.locationId ? ` · ${ic('map-pin','pin')}${esc(locName(p.locationId))}` : ''} · 前紀錄 ${fmtSet(p.prev)}</span></div>${ic('chevron-right','chev')}</a>`).join('')}
     ${prs.length > 5 ? `<button class="ghost" id="pr-more" style="width:100%">${hist.prAll ? '收合' : `看全部 ${prs.length} 筆`}</button>` : ''}</div>`;
 }
 
@@ -872,9 +894,9 @@ function calendarCard(ws) {
   const legend = usedLocs.map((id) => `<span class="lg"><i style="background:${locColor(id)}"></i>${esc(id ? locName(id) : '未指定地點')}</span>`).join('');
   const monthCount = Object.keys(byDay).filter((k) => k.startsWith(`${y}-${mo + 1}-`)).length;
   return `<div class="card">
-    <div class="row between"><button class="ghost" data-mon="-1" aria-label="上個月">‹</button>
+    <div class="row between"><button class="ghost" data-mon="-1" aria-label="上個月">${ic('chevron-left')}</button>
       <b>${y} 年 ${mo + 1} 月 <span class="muted">· 練了 ${monthCount} 天</span></b>
-      <button class="ghost" data-mon="1" aria-label="下個月">›</button></div>
+      <button class="ghost" data-mon="1" aria-label="下個月">${ic('chevron-right')}</button></div>
     <div class="cal">${['一', '二', '三', '四', '五', '六', '日'].map((d) => `<span class="wd">${d}</span>`).join('')}${cells}</div>
     ${legend ? `<div class="legend">${legend}</div>` : ''}</div>`;
 }
@@ -916,7 +938,7 @@ function renderHistory() {
       ${hist.day ? '<button class="ghost" id="all-month">看整個月</button>'
         : `<button class="ghost" id="range">${hist.range === 'all' ? '只看這個月' : '看全部時間'}</button>`}</div>
     <div class="card">${list.length ? list.map((w) => `<a class="list-item" href="#workout-${w.id}">
-      <div><b>${fmtDate(w.startedAt)}</b> <span class="muted">${fmtTime(w.startedAt)}</span><br>${workoutSummaryLine(w, prN[w.id])}</div><span>›</span></a>`).join('')
+      <div><b>${fmtDate(w.startedAt)}</b> <span class="muted">${fmtTime(w.startedAt)}</span><br>${workoutSummaryLine(w, prN[w.id])}</div>${ic('chevron-right','chev')}</a>`).join('')
       : `<p class="muted">${ws.length ? '這段時間沒有訓練紀錄。' : '還沒有完成的訓練。'}</p>`}</div>`;
   app.onclick = (e) => {
     const p = e.target.closest('[data-period]');
@@ -939,13 +961,13 @@ function renderHistory() {
 function renderWorkoutDetail(id) {
   const w = state.workouts.find((x) => x.id === id);
   if (!w) { app.innerHTML = '<p>找不到這筆紀錄。</p><a href="#history">回歷史紀錄</a>'; return; }
-  app.innerHTML = `<a href="#history">‹ 歷史紀錄</a>
+  app.innerHTML = `<a class="back" href="#history">${ic('chevron-left')}歷史紀錄</a>
     <h1>${fmtDate(w.startedAt)}</h1>
-    <button class="chip" id="loc">📍 ${w.locationId ? esc(locName(w.locationId)) : '未指定地點'} ›</button>
+    <button class="chip" id="loc">${ic('map-pin')}${w.locationId ? esc(locName(w.locationId)) : '未指定地點'}${ic('chevron-right','chev')}</button>
     <p class="muted">${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
     ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>
       ${en.plan ? `<div class="plan-line">${planText(en.plan)} · 實際 ${en.sets.length} 組</div>` : ''}${setsTable(en, true)}</div>`).join('')}
-    ${w.endedAt ? '<button class="primary big" id="again" style="margin-bottom:12px">↻ 再練一次（同樣動作與目標）</button>' : ''}
+    ${w.endedAt ? `<button class="primary big" id="again" style="margin-bottom:12px">${ic('rotate-ccw')}再練一次（同樣動作與目標）</button>` : ''}
     <p class="muted">點任一組可以修改或刪除。</p>
     <button class="danger" id="del">刪除這次訓練</button>`;
   app.oninput = null; app.onchange = null;
@@ -991,7 +1013,7 @@ function renderExercises() {
   const groups = MUSCLES.map((m) => [m, list.filter((e) => muscleOf(e) === m)]).filter(([, l]) => l.length);
   app.innerHTML = `<h1>動作</h1>
     ${list.length ? groups.map(([m, l]) => `<h2>${m}</h2><div class="card">${l.map((e) => `<a class="list-item" href="#exercise-${e.id}">
-      <span>${esc(e.name)}</span><span class="muted">${counts[e.id] || 0} 次訓練 ›</span></a>`).join('')}</div>`).join('')
+      <span>${esc(e.name)}</span><span class="muted">${counts[e.id] || 0} 次訓練${ic('chevron-right','chev')}</span></a>`).join('')}</div>`).join('')
       : '<div class="card"><p class="muted">開始訓練時新增的動作會出現在這裡。</p></div>'}`;
 }
 function renderExerciseDetail(id) {
@@ -1016,12 +1038,12 @@ function renderExerciseDetail(id) {
   }
   for (const g of groups) g.best = g.sessions.flatMap((x) => x.sets).reduce(heavier);
   const slide = (g, i) => `<div class="slide" data-slide="${i}">
-      <div class="row between"><b>📍 ${esc(g.name)}</b><span class="muted">${g.sessions.length} 次</span></div>
+      <div class="row between"><b>${ic('map-pin','pin')}${esc(g.name)}</b><span class="muted">${g.sessions.length} 次</span></div>
       <div class="muted" style="margin-top:4px">最重紀錄 <b class="best">${fmtSet(g.best)}</b>（${fmtDate(g.best.completedAt)}）</div>
       <div class="fig" id="trend-${i}"><svg></svg><div class="tip" hidden></div></div>
       ${g.sessions.length < 2 ? '<p class="muted">在這裡再多練幾次，就會看到趨勢線。</p>' : ''}
     </div>`;
-  app.innerHTML = `<a href="#exercises">‹ 動作</a>
+  app.innerHTML = `<a class="back" href="#exercises">${ic('chevron-left')}動作</a>
     <div class="row between"><h1>${esc(ex.name)}</h1><button class="ghost" id="rename">改名</button></div>
     <div class="muscle-pick"><span class="muted">部位</span>${MUSCLES.map((m) => `<button class="chip ${muscleOf(ex) === m ? 'on' : ''}" data-muscle="${m}">${m}</button>`).join('')}
       ${ex.muscle ? '' : '<span class="muted" style="font-size:13px">（依名稱自動判斷，點選可修改）</span>'}</div>
@@ -1030,7 +1052,7 @@ function renderExerciseDetail(id) {
         <p class="muted" style="margin:4px 0 0;font-size:13px">左右滑動切換地點</p>` : ''}
       <div class="carousel" id="carousel">${groups.map(slide).join('')}</div></div>` : ''}
     <div class="card">${sessions.length ? sessions.map(({ w, sets }) => `<a class="list-item" href="#workout-${w.id}">
-      <div><b>${fmtDate(w.startedAt)}</b>${w.locationId ? ` <span class="muted">📍${esc(locName(w.locationId))}</span>` : ''}<br><span class="muted">${sets.map(fmtSet).join('、')}</span></div><span>›</span></a>`).join('')
+      <div><b>${fmtDate(w.startedAt)}</b>${w.locationId ? ` <span class="muted">${ic('map-pin','pin')}${esc(locName(w.locationId))}</span>` : ''}<br><span class="muted">${sets.map(fmtSet).join('、')}</span></div>${ic('chevron-right','chev')}</a>`).join('')
       : '<p class="muted">還沒有這個動作的紀錄。</p>'}</div>
     ${sessions.length ? '' : '<button class="danger" id="del">刪除這個動作</button>'}`;
   app.onclick = async (e) => {
@@ -1166,7 +1188,7 @@ async function renderSettings() {
     <div class="card"><b>健身地點</b>
       ${state.locations.length ? [...state.locations].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')).map((l) => {
         const n = state.workouts.filter((w) => w.endedAt && w.locationId === l.id).length;
-        return `<div class="list-item"><span>📍 ${esc(l.name)} <span class="muted">${n} 次訓練</span></span>
+        return `<div class="list-item"><span>${ic('map-pin','pin')}${esc(l.name)} <span class="muted">${n} 次訓練</span></span>
           <span><button class="ghost" data-rename-loc="${l.id}">改名</button>${n || state.workouts.some((w) => w.locationId === l.id) ? '' : `<button class="ghost" style="color:var(--danger)" data-del-loc="${l.id}">刪除</button>`}</span></div>`;
       }).join('') : '<p class="muted">開始訓練時新增的地點會出現在這裡。</p>'}</div>
     <div class="card"><b>備份</b><p class="muted">資料只存在這台裝置上。建議定期匯出備份；換裝置時，在新裝置匯入同一個檔案即可。</p>
