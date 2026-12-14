@@ -76,10 +76,17 @@ function lastCompletedAt(w) {
   for (const s of allSets(w)) t = Math.max(t, s.completedAt);
   return t || null;
 }
-// 休息時間 = 這組完成時間 − 這場訓練中「上一組」完成時間（不分動作）
+// 組間休息 = 這組「開始」時間 − 這場訓練中上一組「完成」時間（不分動作）。
+// 沒按「開始」的組只能用完成時間代替，會多算到做這組的時間，所以標成約略值（restApprox）。
 function recomputeRests(w) {
   const sets = allSets(w).sort((a, b) => a.completedAt - b.completedAt);
-  sets.forEach((s, i) => { s.restSec = i === 0 ? null : Math.round((s.completedAt - sets[i - 1].completedAt) / 1000); });
+  sets.forEach((s, i) => {
+    s.setSec = s.startedAt ? Math.round((s.completedAt - s.startedAt) / 1000) : null;
+    if (i === 0) { s.restSec = null; s.restApprox = false; return; }
+    const from = sets[i - 1].completedAt;
+    s.restSec = Math.max(0, Math.round(((s.startedAt || s.completedAt) - from) / 1000));
+    s.restApprox = !s.startedAt;
+  });
 }
 function volume(w, unit) {
   return allSets(w).reduce((sum, s) => sum + convert(s.weight, s.unit, unit) * s.reps, 0);
@@ -115,12 +122,13 @@ function draftFor(w, entry) {
   if (state.drafts[entry.id]) return state.drafts[entry.id];
   const last = entry.sets[entry.sets.length - 1];
   let d;
-  if (last) d = { weight: round1(convert(last.weight, last.unit, state.unit)), reps: last.reps };
-  else if (entry.plan) d = { weight: round1(convert(entry.plan.weight, entry.plan.unit, state.unit)), reps: entry.plan.reps };
+  const u = entryUnit(entry);
+  if (last) d = { weight: round1(convert(last.weight, last.unit, u)), reps: last.reps };
+  else if (entry.plan) d = { weight: round1(convert(entry.plan.weight, entry.plan.unit, u)), reps: entry.plan.reps };
   else {
     const prev = previousSets(entry.exerciseId, w);
     const s = prev?.sets[0];
-    d = s ? { weight: round1(convert(s.weight, s.unit, state.unit)), reps: s.reps } : { weight: '', reps: '' };
+    d = s ? { weight: round1(convert(s.weight, s.unit, u)), reps: s.reps } : { weight: '', reps: '' };
   }
   state.drafts[entry.id] = d;
   return d;
@@ -221,7 +229,8 @@ const planText = (p) => `🎯 目標 ${p.sets} 組 × ${fmtNum(p.weight)} ${p.un
 // 輸入框變動時，即時更新還沒做的組
 function updatePending(entryId) {
   const d = state.drafts[entryId];
-  document.querySelectorAll(`[data-pw="${entryId}"]`).forEach((td) => { td.textContent = `${d.weight} ${state.unit}`; });
+  const u = entryUnit(entryById(entryId));
+  document.querySelectorAll(`[data-pw="${entryId}"]`).forEach((td) => { td.textContent = `${d.weight} ${u}`; });
   document.querySelectorAll(`[data-pr="${entryId}"]`).forEach((td) => { td.textContent = d.reps; });
 }
 function setsTable(entry, editable) {
@@ -232,11 +241,12 @@ function setsTable(entry, editable) {
   // 還沒做的組跟著目前輸入框的數值走：第一組調整重量後，後面的組自動沿用
   const d = pending ? state.drafts[entry.id] : null;
   const pendRows = Array.from({ length: pending }, (_, k) => `<tr class="pending"><td>${entry.sets.length + k + 1}</td>
-    <td data-pw="${entry.id}">${esc(d?.weight ?? '')} ${state.unit}</td><td data-pr="${entry.id}">${esc(d?.reps ?? '')}</td><td colspan="2">${k === 0 ? '▶ 下一組' : '待完成'}</td></tr>`).join('');
-  return `<table class="sets"><tr><th>#</th><th>重量</th><th>次數</th><th>組間休息</th><th>時間</th></tr>
+    <td data-pw="${entry.id}">${esc(d?.weight ?? '')} ${entryUnit(entry)}</td><td data-pr="${entry.id}">${esc(d?.reps ?? '')}</td><td colspan="2">${k === 0 ? '▶ 下一組' : '待完成'}</td></tr>`).join('');
+  return `<table class="sets"><tr><th>#</th><th>重量</th><th>次數</th><th>組間休息</th><th>做組／時間</th></tr>
     ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}">
       <td>${i + 1}</td><td>${fmtNum(s.weight)} ${s.unit}${vsPlan(entry.plan, s)}</td><td>${s.reps}</td>
-      <td>${s.restSec == null ? '—' : fmtDur(s.restSec)}</td><td class="muted">${fmtTime(s.completedAt)}</td></tr>`).join('')}
+      <td>${s.restSec == null ? '—' : `${s.restApprox ? '<span class="muted" title="沒按開始，含做這組的時間">~</span>' : ''}${fmtDur(s.restSec)}`}</td>
+      <td class="muted">${s.setSec != null ? `做 ${fmtDur(s.setSec)}` : fmtTime(s.completedAt)}</td></tr>`).join('')}
     ${pendRows}
   </table>`;
 }
@@ -250,25 +260,29 @@ function stepper(kind, entryId, value, unitLabel) {
 // ---------- 重量滾輪 ----------
 const WHEEL_ITEM = 56; // 每格寬度（px），要和 CSS 的 .wheel span 一致
 const WHEEL_MAX = { kg: 300, lb: 660 };
-const stepNow = () => state.step[state.unit];
-const snap = (v) => round1(Math.round(v / stepNow()) * stepNow());
-function weightWheel(entryId, value) {
-  const step = stepNow();
-  const n = Math.round(WHEEL_MAX[state.unit] / step);
+const stepNow = (u = state.unit) => state.step[u];
+const snap = (v, u) => round1(Math.round(v / stepNow(u)) * stepNow(u));
+// 每個動作可以有自己的重量單位（不同機器可能是 kg 或磅）；沒設定就用預設單位
+const entryUnit = (en) => en?.unit || state.unit;
+const entryById = (id) => activeWorkout()?.entries.find((en) => en.id === id);
+function weightWheel(entryId, value, unit) {
+  const step = stepNow(unit);
+  const n = Math.round(WHEEL_MAX[unit] / step);
   let items = '';
   for (let i = 0; i <= n; i++) {
     const v = round1(i * step);
     items += `<span data-v="${v}" class="${Number.isInteger(v / (step * 4)) ? 'major' : ''}">${fmtNum(v)}</span>`;
   }
-  return `<div class="wheel-head"><span class="stepper-label">重量（${state.unit}）<span class="muted"> · 左右滑動，點數字可直接輸入</span></span></div>
+  return `<div class="wheel-head"><span class="stepper-label">重量 <span class="muted">· 左右滑動，點數字可直接輸入</span></span>
+      <span class="unit-toggle">${['kg', 'lb'].map((u) => `<button class="chip ${u === unit ? 'on' : ''}" data-eunit="${u}" data-entry="${entryId}">${u}</button>`).join('')}</span></div>
     <input type="text" inputmode="decimal" class="wheel-value" data-field="weight" data-entry="${entryId}" value="${esc(value)}">
-    <div class="wheel" data-wheel="${entryId}">${items}</div>`;
+    <div class="wheel" data-wheel="${entryId}" data-unit="${unit}">${items}</div>`;
 }
 // 把滾輪捲到某個重量（不觸發改值）
 function scrollWheelTo(entryId, value, smooth) {
   const el = $(`[data-wheel="${entryId}"]`);
   if (!el) return;
-  const idx = Math.round((parseFloat(value) || 0) / stepNow());
+  const idx = Math.round((parseFloat(value) || 0) / stepNow(el.dataset.unit));
   // 程式捲動途中經過的格子不算使用者選的，捲到目標前都忽略
   el._lock = idx;
   clearTimeout(el._lockTimer);
@@ -291,10 +305,11 @@ function bindWheels() {
         const idx = Math.max(0, Math.min(el.children.length - 1, Math.round(el.scrollLeft / WHEEL_ITEM)));
         markWheel(el, idx);
         if (el._lock != null) { if (idx === el._lock) el._lock = null; return; }
-        const v = round1(idx * stepNow());
+        const u = el.dataset.unit;
+        const v = round1(idx * stepNow(u));
         const d = state.drafts[entryId];
         // 手動輸入的非整格數值（例如 62.3），只要使用者沒有真的滑到別格就保留
-        if (snap(parseFloat(d.weight) || 0) === v) return;
+        if (snap(parseFloat(d.weight) || 0, u) === v) return;
         d.weight = v;
         updatePending(entryId);
         $(`input[data-field="weight"][data-entry="${entryId}"]`).value = v;
@@ -347,7 +362,8 @@ function renderActive() {
     <div class="row between"><h1>訓練中 <span class="muted" data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></h1>
       <button class="end" id="finish">結束</button></div>
     <button class="chip" id="loc" style="margin:-6px 0 12px">📍 ${w.locationId ? esc(locName(w.locationId)) : '未指定地點'} ›</button>
-    ${last ? `<div class="rest-banner"><span>距上一組完成</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>` : ''}
+    ${w.pending ? `<div class="rest-banner working"><span>${esc(exName(entryById(w.pending.entryId)?.exerciseId))} 這組進行中</span><b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b></div>`
+      : last ? `<div class="rest-banner"><span>休息中</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>` : ''}
     ${w.entries.map((en) => {
       const d = draftFor(w, en);
       const prev = previousSets(en.exerciseId, w);
@@ -360,17 +376,26 @@ function renderActive() {
         ${p ? `<div class="plan-line">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ' ✅' : ''}</div>` : ''}
         ${prevBlock(prev)}
         ${setsTable(en, true)}
-        ${weightWheel(en.id, d.weight)}
+        ${weightWheel(en.id, d.weight, entryUnit(en))}
         <div class="inputs">${stepper('reps', en.id, d.reps)}</div>
-        ${doneAll
-          ? `<button class="big" data-complete="${en.id}">＋ 加做第 ${en.sets.length + 1} 組</button>`
-          : `<button class="primary big" data-complete="${en.id}">✓ 完成第 ${en.sets.length + 1} 組${p ? `（共 ${p.sets} 組）` : ''}</button>`}
+        ${(() => {
+          const n = en.sets.length + 1;
+          const of = p && !doneAll ? `（共 ${p.sets} 組）` : '';
+          if (w.pending?.entryId === en.id) {
+            return `<button class="primary big" data-complete="${en.id}">✓ 完成第 ${n} 組${of}</button>
+              <div class="row between sub"><span class="muted">按下開始後已過 <b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b></span>
+              <button class="ghost" data-cancel-start="1">取消開始</button></div>`;
+          }
+          return `<button class="${doneAll ? '' : 'go'} big" data-start="${en.id}">▶ ${doneAll ? '加做' : '開始'}第 ${n} 組${of}</button>
+            <div class="row between sub"><span class="muted">開始做時按，休息才準</span>
+            <button class="ghost" data-complete="${en.id}">直接記錄完成</button></div>`;
+        })()}
       </div>`;
     }).join('')}
     <button class="big" id="add-ex">＋ 新增動作</button>`;
 
-  $('#add-ex').onclick = () => pickExercise((exId) => setupPlan(w, null, exId, async (plan) => {
-    w.entries.push({ id: uid(), exerciseId: exId, plan, sets: [] });
+  $('#add-ex').onclick = () => pickExercise((exId) => setupPlan(w, null, exId, async (plan, unit) => {
+    w.entries.push({ id: uid(), exerciseId: exId, unit, plan, sets: [] });
     await saveWorkout(w);
     renderActive();
     window.scrollTo(0, document.body.scrollHeight);
@@ -405,13 +430,34 @@ function renderActive() {
       $(`input[data-field="${kind}"][data-entry="${entry}"]`).value = d[kind];
       return;
     }
+    const eu = e.target.closest('[data-eunit]');
+    if (eu) {
+      const en = entryById(eu.dataset.entry);
+      const from = entryUnit(en), to = eu.dataset.eunit;
+      if (from === to) return;
+      const d = state.drafts[en.id];
+      if (d.weight !== '') d.weight = round1(convert(parseFloat(d.weight) || 0, from, to));
+      en.unit = to;
+      await saveWorkout(w);
+      return renderActive();
+    }
+    const st = e.target.closest('[data-start]');
+    if (st) {
+      w.pending = { entryId: st.dataset.start, t: Date.now() };
+      await saveWorkout(w);
+      return renderActive();
+    }
+    if (e.target.closest('[data-cancel-start]')) {
+      w.pending = null; await saveWorkout(w); return renderActive();
+    }
     const done = e.target.closest('[data-complete]');
     if (done) return completeSet(w, done.dataset.complete);
     const ep = e.target.closest('[data-edit-plan]');
     if (ep) {
       const en = w.entries.find((x) => x.id === ep.dataset.editPlan);
-      return setupPlan(w, en, en.exerciseId, async (plan) => {
+      return setupPlan(w, en, en.exerciseId, async (plan, unit) => {
         en.plan = plan;
+        if (unit && unit !== entryUnit(en)) { en.unit = unit; delete state.drafts[en.id]; }
         if (!en.sets.length) delete state.drafts[en.id]; // 還沒開始做，輸入框改用新目標
         await saveWorkout(w); renderActive();
       });
@@ -432,10 +478,12 @@ async function completeSet(w, entryId) {
   const reps = parseInt(d.reps, 10);
   if (!(weight >= 0) || !(reps > 0)) return toast('請輸入重量和次數（徒手動作重量填 0）');
   const now = Date.now();
-  const prev = lastCompletedAt(w);
   const entry = w.entries.find((en) => en.id === entryId);
-  entry.sets.push({ id: uid(), weight: round1(weight), unit: state.unit, reps, completedAt: now,
-    restSec: prev ? Math.round((now - prev) / 1000) : null });
+  // 有按「開始這組」就用開始時間算休息；沒按就退回用完成時間（會包含做這組的時間，標成約略值）
+  const startedAt = w.pending?.entryId === entryId ? w.pending.t : null;
+  entry.sets.push({ id: uid(), weight: round1(weight), unit: entryUnit(entry), reps, startedAt, completedAt: now });
+  w.pending = null;
+  recomputeRests(w);
   d.weight = round1(weight); d.reps = reps;
   await saveWorkout(w);
   renderActive();
@@ -529,10 +577,12 @@ function pickLocation(current, onPick) {
 // 設定動作目標：組數、重量、次數。entry 為 null 表示新增動作
 function setupPlan(w, entry, exId, onDone) {
   const prev = previousSets(exId, w);
+  // 單位預設：這個動作目前的單位 → 上次（同地點優先）用的單位 → 預設單位
+  let unit = entry ? entryUnit(entry) : prev?.sets[0]?.unit || state.unit;
   const base = entry?.plan
-    ? { sets: entry.plan.sets, weight: round1(convert(entry.plan.weight, entry.plan.unit, state.unit)), reps: entry.plan.reps }
+    ? { sets: entry.plan.sets, weight: round1(convert(entry.plan.weight, entry.plan.unit, unit)), reps: entry.plan.reps }
     : prev
-      ? { sets: prev.sets.length, weight: round1(convert(prev.sets[0].weight, prev.sets[0].unit, state.unit)), reps: prev.sets[0].reps }
+      ? { sets: prev.sets.length, weight: round1(convert(prev.sets[0].weight, prev.sets[0].unit, unit)), reps: prev.sets[0].reps }
       : { sets: 3, weight: '', reps: 10 };
   const v = { ...base };
   const field = (k, label, mode) => `<div><div class="stepper-label">${label}</div><div class="stepper">
@@ -540,27 +590,38 @@ function setupPlan(w, entry, exId, onDone) {
     <button data-pstep="${k}" data-dir="1">+</button></div></div>`;
   openModal(`<h2>${esc(exName(exId))}：設定目標</h2>
     ${prev ? prevBlock(prev) : '<p class="muted">第一次做這個動作</p>'}
-    <div class="plan-grid">${field('sets', '組數', 'numeric')}${field('weight', `重量（${state.unit}）`, 'decimal')}${field('reps', '每組次數', 'numeric')}</div>
+    <div class="plan-grid">${field('sets', '組數', 'numeric')}
+      <div><div class="row between"><span class="stepper-label">重量</span><span class="unit-toggle">${['kg', 'lb'].map((u) => `<button class="chip ${u === unit ? 'on' : ''}" data-punit="${u}">${u === 'kg' ? '公斤 kg' : '磅 lb'}</button>`).join('')}</span></div>
+      ${field('weight', '', 'decimal').replace('<div><div class="stepper-label"></div>', '<div>')}</div>
+      ${field('reps', '每組次數', 'numeric')}</div>
     <div class="row" style="margin-top:14px">${entry ? '' : '<button class="ghost" id="p-skip">不設目標</button>'}<span class="grow"></span>
       <button id="p-cancel">取消</button><button class="primary" id="p-ok">${entry ? '儲存' : '設定好了'}</button></div>`, (m) => {
     m.addEventListener('click', (e) => {
+      const pu = e.target.closest('[data-punit]');
+      if (pu && pu.dataset.punit !== unit) {
+        const wv = parseFloat($('#p-weight', m).value);
+        if (wv >= 0) $('#p-weight', m).value = round1(convert(wv, unit, pu.dataset.punit));
+        unit = pu.dataset.punit;
+        m.querySelectorAll('[data-punit]').forEach((b) => b.classList.toggle('on', b.dataset.punit === unit));
+        return;
+      }
       const b = e.target.closest('[data-pstep]');
       if (!b) return;
       const k = b.dataset.pstep;
-      const inc = k === 'weight' ? stepNow() : 1;
+      const inc = k === 'weight' ? stepNow(unit) : 1;
       const cur = parseFloat($(`#p-${k}`, m).value) || 0;
       $(`#p-${k}`, m).value = Math.max(k === 'weight' ? 0 : 1, round1(cur + inc * Number(b.dataset.dir)));
     });
     $('#p-cancel', m).onclick = closeModal;
     const skip = $('#p-skip', m);
-    if (skip) skip.onclick = () => { closeModal(); onDone(null); };
+    if (skip) skip.onclick = () => { closeModal(); onDone(null, unit); };
     $('#p-ok', m).onclick = () => {
       const sets = parseInt($('#p-sets', m).value, 10);
       const weight = parseFloat($('#p-weight', m).value.replace(',', '.'));
       const reps = parseInt($('#p-reps', m).value, 10);
       if (!(sets > 0) || !(weight >= 0) || !(reps > 0)) return toast('請填好組數、重量和次數（徒手重量填 0）');
       closeModal();
-      onDone({ sets, weight: round1(weight), unit: state.unit, reps });
+      onDone({ sets, weight: round1(weight), unit, reps }, unit);
     };
   });
 }
@@ -1036,7 +1097,7 @@ async function renderSettings() {
   try { persisted = await navigator.storage?.persisted?.(); } catch { /* 不支援 */ }
   if (!location.hash.startsWith('#prefs')) return; // 等待期間已切到別頁，不要蓋掉
   app.innerHTML = `<h1>設定</h1>
-    <div class="card"><b>重量單位</b><p class="muted">新記錄的組會用這個單位；舊紀錄保留當時的單位。</p>
+    <div class="card"><b>預設重量單位</b><p class="muted">新增動作時預設用這個單位，每個動作也可以單獨切換 kg／磅；統計和趨勢圖會換算成這個單位顯示。</p>
       <div class="row"><button class="chip ${state.unit === 'kg' ? 'on' : ''}" data-unit="kg">公斤 kg</button>
       <button class="chip ${state.unit === 'lb' ? 'on' : ''}" data-unit="lb">磅 lb</button></div>
       <p class="muted" style="margin-top:14px">重量滾輪每格間距（${state.unit}）</p>
@@ -1052,7 +1113,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v0.9</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v1.0</p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
@@ -1153,7 +1214,7 @@ async function loadSampleData() {
       const en = { id: uid(), exerciseId: ex[n], sets: [] };
       for (const [weight, reps] of sets) {
         t += (90 + Math.round(Math.random() * 60)) * 1000;
-        en.sets.push({ id: uid(), weight, unit: 'kg', reps, completedAt: t, restSec: null });
+        en.sets.push({ id: uid(), weight, unit: 'kg', reps, startedAt: t - (30 + reps * 3) * 1000, completedAt: t, restSec: null });
       }
       w.entries.push(en);
       t += 120000;

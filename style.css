@@ -146,3 +146,12 @@ button.end { background: var(--danger); color: #fff; font-weight: 700; }
 .bar-row .bt { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; }
 .bar-row .bt i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
 .bar-row .bv { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* 開始／完成一組、單位切換 */
+button.go { background: #2563eb; color: #fff; font-weight: 700; }
+.sub { margin-top: 6px; font-size: 13px; }
+.sub .ghost { font-size: 13px; }
+.rest-banner.working { background: #1d4ed8; }
+.wheel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.unit-toggle { display: inline-flex; gap: 4px; flex: none; }
+.unit-toggle .chip { padding: 4px 10px; font-size: 13px; }
