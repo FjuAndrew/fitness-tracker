@@ -52,7 +52,8 @@ const ICONS = {
 };
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
-const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`) + (s.note ? `（${s.note}）` : '');
+const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`)
+  + ((s.note || s.hard) ? `（${[s.hard ? '吃力' : '', s.note || ''].filter(Boolean).join(' · ')}）` : '');
 
 // ---------- 狀態 ----------
 const state = {
@@ -317,6 +318,7 @@ function setsTable(entry, editable) {
   // 進行中的訓練才顯示還沒做的目標組
   const p = editable && activeWorkout()?.entries.includes(entry) ? entry.plan : null;
   const pending = p ? Math.max(0, p.sets - entry.sets.length) : 0;
+  const imported = state.workouts.find((w) => w.entries.includes(entry))?.imported; // 匯入的沒有每組時間
   if (!entry.sets.length && !pending) return '';
   // 還沒做的組跟著目前輸入框的數值走：第一組調整重量後，後面的組自動沿用
   const d = pending ? state.drafts[entry.id] : null;
@@ -324,9 +326,9 @@ function setsTable(entry, editable) {
     <td data-pw="${entry.id}">${esc(d?.weight ?? '')} ${entryUnit(entry)}</td><td data-pr="${entry.id}">${esc(d?.reps ?? '')}</td><td colspan="2">${k === 0 ? `${ic('play','solid')}下一組` : '待完成'}</td></tr>`).join('');
   return `<table class="sets"><tr><th>#</th><th>重量</th><th>次數</th><th>組間休息</th><th>做組／時間</th></tr>
     ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}">
-      <td>${i + 1}</td><td>${fmtNum(s.weight)} ${s.unit}${vsPlan(entry.plan, s)}</td><td>${s.reps}</td>
+      <td>${i + 1}</td><td>${s.weight ? `${fmtNum(s.weight)} ${s.unit}` : '徒手'}${vsPlan(entry.plan, s)}</td><td>${s.reps}</td>
       <td>${s.restSec == null ? '—' : `${s.restApprox ? '<span class="muted" title="沒按開始，含做這組的時間">~</span>' : ''}${fmtDur(s.restSec)}`}</td>
-      <td class="muted">${s.setSec != null ? `做 ${fmtDur(s.setSec)}` : fmtTime(s.completedAt)}</td></tr>`).join('')}
+      <td class="muted">${s.hard ? '<span class="tag-hard">吃力</span>' : ''}${s.note ? `<span class="set-note">${esc(s.note)}</span>` : ''}${s.hard || s.note || imported ? '' : s.setSec != null ? `做 ${fmtDur(s.setSec)}` : fmtTime(s.completedAt)}</td></tr>`).join('')}
     ${pendRows}
   </table>`;
 }
@@ -1319,7 +1321,11 @@ async function renderSettings() {
 //   繩索側平舉 3.75kg 左 8-10下*2 ← 重量後的文字當備註；次數是範圍時記較小的數字
 //   伏地挺身 徒手 15下*3          ← 徒手（或重量 0）
 const MEMO_HEAD = /^(\d{4})\s*[./\-年]\s*(\d{1,2})\s*[./\-月]\s*(\d{1,2})\s*日?\s*(.*?)\s*(?:(\d{1,2})[:：](\d{2}))?\s*$/;
-const MEMO_SET = /^(.+?)\s*(?:(\d+(?:\.\d+)?)\s*(kg|公斤|lbs?|磅)|(徒手))\s*(.*?)\s*(\d+)(?:\s*[-~～]\s*(\d+))?\s*下\s*(?:[*xX×＊]\s*(\d+)\s*組?)?\s*$/i;
+const MEMO_SET = /^(.+?)\s*(\d+(?:\.\d+)?)\s*(kg|公斤|lbs?|磅)\s*(.*?)\s*(\d+)(?:\s*[-~～]\s*(\d+))?\s*下\s*(?:[*xX×＊]\s*(\d+)\s*組?)?\s*$/i;
+// 沒寫重量（例如「捲腹向上 10-12下 *2」）或寫「徒手」→ 徒手動作
+const MEMO_BW = /^(.+?)\s*(?:徒手)?\s*(\d+)(?:\s*[-~～]\s*(\d+))?\s*下\s*(?:[*xX×＊]\s*(\d+)\s*組?)?\s*$/i;
+// ❌ 代表這個動作做得很吃力（位置不限，前後都可以）
+const MEMO_HARD = /[❌✖❎]️?/g;
 function parseMemo(text) {
   const workouts = [], bad = [];
   let cur = null;
@@ -1334,24 +1340,33 @@ function parseMemo(text) {
       workouts.push(cur);
       return;
     }
-    const m = line.match(MEMO_SET);
-    if (!m || !cur) { bad.push({ line: i + 1, text: line, why: cur ? '看不懂這行' : '前面沒有日期' }); return; }
-    const [, name, w, u, bw, note, r1, r2, n] = m;
-    const unit = bw ? state.unit : /lb|磅/i.test(u) ? 'lb' : 'kg';
-    const reps = +r1, sets = n ? +n : 1;
-    const notes = [note.trim(), r2 ? `${r1}-${r2}下` : ''].filter(Boolean).join(' · ');
+    const hard = MEMO_HARD.test(line);
+    const body = line.replace(MEMO_HARD, ' ').replace(/\s+/g, ' ').trim();
+    let item = null;
+    const m = body.match(MEMO_SET);
+    if (m) {
+      const [, name, w, u, note, r1, r2, n] = m;
+      item = { name, weight: +w, unit: /lb|磅/i.test(u) ? 'lb' : 'kg', r1, r2, n, note: note.trim() };
+    } else {
+      const b = body.match(MEMO_BW);
+      if (b) { const [, name, r1, r2, n] = b; item = { name, weight: 0, unit: state.unit, r1, r2, n, note: '' }; }
+    }
+    if (!item || !cur) { bad.push({ line: i + 1, text: line, why: cur ? '看不懂這行' : '前面沒有日期' }); return; }
+    const reps = +item.r1, sets = item.n ? +item.n : 1;
+    const note = [item.note, item.r2 ? `${item.r1}-${item.r2}下` : ''].filter(Boolean).join(' · ');
     if (!reps || sets > 50) { bad.push({ line: i + 1, text: line, why: '次數或組數不合理' }); return; }
-    cur.items.push({ name: name.trim(), weight: bw ? 0 : +w, unit, reps, sets, note: notes });
+    cur.items.push({ name: item.name.trim(), weight: item.weight, unit: item.unit, reps, sets, note, hard });
   });
   return { workouts: workouts.filter((w) => w.items.length), empty: workouts.filter((w) => !w.items.length).length, bad };
 }
 const memoKey = (w) => `${new Date(w.startedAt).toDateString()}|${w.location}`;
+// 同一天、同地點已經匯入過 → 用新貼的內容取代（方便修正後重貼）；App 裡實際記錄的訓練不會被動到
 async function importMemo(parsed) {
-  const existing = new Set(state.workouts.filter((w) => w.importKey).map((w) => w.importKey));
-  let added = 0, skipped = 0, newEx = 0, newLoc = 0;
+  let added = 0, replaced = 0, newEx = 0, newLoc = 0;
   for (const pw of parsed.workouts) {
     const key = memoKey(pw);
-    if (existing.has(key)) { skipped++; continue; }
+    const old = state.workouts.find((w) => w.importKey === key);
+    if (old) { await DB.del('workouts', old.id); state.workouts = state.workouts.filter((w) => w !== old); replaced++; } else added++;
     let locationId = null;
     if (pw.location) {
       let l = state.locations.find((x) => x.name === pw.location);
@@ -1368,17 +1383,17 @@ async function importMemo(parsed) {
       if (!en || en.exerciseId !== ex.id) { en = { id: uid(), exerciseId: ex.id, unit: it.unit, plan: null, sets: [] }; w.entries.push(en); }
       for (let j = 0; j < it.sets; j++) {
         en.sets.push({ id: uid(), weight: it.weight, unit: it.unit, reps: it.reps, startedAt: null, completedAt: pw.startedAt + (++k) * 1000,
-          restSec: null, setSec: null, restApprox: false, ...(it.note ? { note: it.note } : {}) });
+          restSec: null, setSec: null, restApprox: false, ...(it.note ? { note: it.note } : {}), ...(it.hard ? { hard: true } : {}) });
       }
     }
-    await saveWorkout(w); existing.add(key); added++;
+    await saveWorkout(w);
   }
-  return { added, skipped, newEx, newLoc };
+  return { added, replaced, newEx, newLoc };
 }
 function openMemoImport() {
   openModal(`<h2>從備忘錄匯入</h2>
     <p class="muted" style="margin-top:0">把備忘錄的內容整段貼上，一次可以貼很多天。每一天用「日期 地點 時間」開頭，例如：<br>
-      <code>2026.12.14 艾美 17:50</code><br><code>機械肩推 35kg 7下*3</code></p>
+      <code>2026.12.14 艾美 17:50</code><br><code>機械肩推 35kg 7下*3</code><br><code>捲腹向上 10-12下*2 ❌</code><br>沒寫重量會當成徒手；有 ❌ 的會標成「吃力」。</p>
     <textarea id="memo" rows="9" placeholder="在這裡貼上…"></textarea>
     <div id="memo-preview"></div>
     <div class="row" style="margin-top:10px"><button class="grow" id="m-cancel">取消</button><button class="grow primary" id="m-go" disabled>匯入</button></div>`, (m) => {
@@ -1388,10 +1403,10 @@ function openMemoImport() {
       parsed = parseMemo(ta.value);
       const dup = new Set(state.workouts.filter((w) => w.importKey).map((w) => w.importKey));
       const nSets = (pw) => pw.items.reduce((a, it) => a + it.sets, 0);
-      const fresh = parsed.workouts.filter((pw) => !dup.has(memoKey(pw)));
+      const fresh = parsed.workouts;
       pv.innerHTML = !ta.value.trim() ? '' : `
-        ${parsed.workouts.map((pw) => `<div class="memo-w${dup.has(memoKey(pw)) ? ' dup' : ''}"><b>${fmtDate(pw.startedAt)}</b>
-          <span class="muted">${pw.hasTime ? fmtTime(pw.startedAt) : '（沒寫時間）'}${pw.location ? ` · ${ic('map-pin','pin')}${esc(pw.location)}` : ''} · ${nSets(pw)} 組${dup.has(memoKey(pw)) ? ' · 已匯入過，會略過' : ''}</span>
+        ${parsed.workouts.map((pw) => `<div class="memo-w"><b>${fmtDate(pw.startedAt)}</b>
+          <span class="muted">${pw.hasTime ? fmtTime(pw.startedAt) : '（沒寫時間）'}${pw.location ? ` · ${ic('map-pin','pin')}${esc(pw.location)}` : ''} · ${nSets(pw)} 組${dup.has(memoKey(pw)) ? ' · <b>已匯入過，會用這次的內容取代</b>' : ''}</span>
           <div class="memo-items">${pw.items.map((it) => `${esc(it.name)} <span class="muted">${fmtSet(it)}${it.sets > 1 ? ` ×${it.sets}組` : ''}</span>`).join('<br>')}</div></div>`).join('')}
         ${parsed.bad.length ? `<div class="memo-bad"><b>${parsed.bad.length} 行看不懂，不會匯入：</b>${parsed.bad.map((b) => `<br>第 ${b.line} 行「${esc(b.text)}」：${b.why}`).join('')}</div>` : ''}`;
       go.disabled = !fresh.length;
@@ -1403,7 +1418,7 @@ function openMemoImport() {
       go.disabled = true;
       const r = await importMemo(parsed);
       closeModal();
-      toast(`已匯入 ${r.added} 次訓練${r.skipped ? `，略過 ${r.skipped} 次重複` : ''}${r.newEx ? `，新增 ${r.newEx} 個動作` : ''}${r.newLoc ? `、${r.newLoc} 個地點` : ''}`);
+      toast([r.added ? `新增 ${r.added} 次訓練` : '', r.replaced ? `更新 ${r.replaced} 次訓練` : '', r.newEx ? `${r.newEx} 個新動作` : '', r.newLoc ? `${r.newLoc} 個新地點` : ''].filter(Boolean).join('、') || '沒有可匯入的內容');
       route();
     };
     setTimeout(() => ta.focus(), 300);
