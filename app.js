@@ -5,7 +5,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LB_PER_KG = 1 / 0.45359237;
-const round1 = (n) => Math.round(n * 10) / 10;
+// 重量保留到小數第二位（有些器材是 1.25、3.75、16.25 這種配重）
+const round1 = (n) => Math.round(n * 100) / 100;
 const fmtNum = (n) => (Number.isInteger(n) ? String(n) : String(round1(n)));
 
 function convert(w, from, to) {
@@ -13,6 +14,7 @@ function convert(w, from, to) {
   return from === 'kg' ? w * LB_PER_KG : w / LB_PER_KG;
 }
 function fmtDur(sec) {
+  if (sec == null) return '—';
   sec = Math.max(0, Math.round(sec));
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   const pad = (n) => String(n).padStart(2, '0');
@@ -50,7 +52,7 @@ const ICONS = {
 };
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
-const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`);
+const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`) + (s.note ? `（${s.note}）` : '');
 
 // ---------- 狀態 ----------
 const state = {
@@ -104,6 +106,7 @@ function lastCompletedAt(w) {
 // 組間休息 = 這組「開始」時間 − 這場訓練中上一組「完成」時間（不分動作）。
 // 沒按「開始」的組只能用完成時間代替，會多算到做這組的時間，所以標成約略值（restApprox）。
 function recomputeRests(w) {
+  if (w.imported) { for (const s of allSets(w)) { s.restSec = null; s.setSec = null; s.restApprox = false; } return; }
   const sets = allSets(w).sort((a, b) => a.completedAt - b.completedAt);
   sets.forEach((s, i) => {
     s.setSec = s.startedAt ? Math.round((s.completedAt - s.startedAt) / 1000) : null;
@@ -117,6 +120,7 @@ function volume(w, unit) {
   return allSets(w).reduce((sum, s) => sum + convert(s.weight, s.unit, unit) * s.reps, 0);
 }
 function workoutDuration(w) {
+  if (w.imported) return null; // 從備忘錄匯入的沒有結束時間
   const end = w.endedAt || Date.now();
   return (end - w.startedAt) / 1000;
 }
@@ -271,7 +275,7 @@ window.addEventListener('hashchange', navigate);
 function workoutSummaryLine(w, prCount = 0) {
   const names = [...new Set(w.entries.filter((en) => en.sets.length).map((en) => exName(en.exerciseId)))];
   const loc = w.locationId ? `${ic('map-pin','pin')}${esc(locName(w.locationId))} · ` : '';
-  return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${fmtDur(workoutDuration(w))}${prCount ? ` · <span class="nw">${ic('trophy','gold')}${prCount}</span>` : ''}<br><span class="muted">${esc(names.join('、'))}</span>`;
+  return `${loc}${names.length} 個動作 · ${allSets(w).length} 組 · ${w.imported ? '備忘錄匯入' : fmtDur(workoutDuration(w))}${prCount ? ` · <span class="nw">${ic('trophy','gold')}${prCount}</span>` : ''}<br><span class="muted">${esc(names.join('、'))}</span>`;
 }
 function renderHome() {
   app.onclick = null; app.oninput = null; app.onchange = null;
@@ -889,7 +893,7 @@ function periodStats(ws) {
     count: ws.length,
     sets: ws.reduce((n, w) => n + setsOf(w).length, 0),
     volume: Math.round(ws.reduce((n, w) => n + setsOf(w).reduce((v, s) => v + convert(s.weight, s.unit, state.unit) * s.reps, 0), 0)),
-    dur: ws.length ? ws.reduce((n, w) => n + workoutDuration(w), 0) / ws.length : null,
+    dur: (() => { const ds = ws.map(workoutDuration).filter((d) => d != null); return ds.length ? ds.reduce((n, d) => n + d, 0) / ds.length : null; })(),
     rest: rests.length ? rests.reduce((a, b) => a + b, 0) / rests.length : null,
   };
 }
@@ -1012,7 +1016,7 @@ function renderWorkoutDetail(id) {
   app.innerHTML = `<a class="back" href="#history">${ic('chevron-left')}歷史紀錄</a>
     <h1>${fmtDate(w.startedAt)}</h1>
     <button class="chip" id="loc">${ic('map-pin')}${w.locationId ? esc(locName(w.locationId)) : '未指定地點'}${ic('chevron-right','chev')}</button>
-    <p class="muted">${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
+    <p class="muted">${w.imported ? `${fmtTime(w.startedAt)} · 從備忘錄匯入` : `${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))}`} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
     ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>
       ${en.plan ? `<div class="plan-line">${planText(en.plan)} · 實際 ${en.sets.length} 組</div>` : ''}${setsTable(en, true)}</div>`).join('')}
     ${w.endedAt ? `<button class="primary big" id="again" style="margin-bottom:12px">${ic('rotate-ccw')}再練一次（同樣動作與目標）</button>` : ''}
@@ -1260,6 +1264,7 @@ async function renderSettings() {
       </ol><p class="muted">原理：App 會用 Apple 官方的捷徑網址（shortcuts://run-shortcut）把這次訓練的資料交給捷徑，由捷徑寫入行事曆。執行完可以點左上角「◀ 返回」回到 App。</p></details>` : ''}</div>
     <div class="card"><b>備份</b><p class="muted">資料只存在這台裝置上。建議定期匯出備份；換裝置時，在新裝置匯入同一個檔案即可。</p>
       <div class="row"><button class="grow" id="export">匯出備份</button><button class="grow" id="import">匯入備份</button></div>
+      <button class="big" id="memo-import" style="margin-top:10px">${ic('clipboard-list')}從備忘錄匯入舊紀錄</button>
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
@@ -1303,9 +1308,108 @@ async function renderSettings() {
   const cn = $('#cal-name');
   if (cn) cn.onchange = async () => { state.cal.name = cn.value.trim() || CAL_DEFAULT.name; await DB.setSetting('cal', state.cal); renderSettings(); };
   $('#export').onclick = exportData;
+  $('#memo-import').onclick = openMemoImport;
   $('#import').onclick = () => $('#file').click();
   $('#file').onchange = (e) => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; };
 }
+// ---------- 從備忘錄匯入 ----------
+// 支援的格式（一行一筆，空白可有可無）：
+//   2026.12.14 艾美 17:50        ← 日期（. / - 皆可）＋地點（可省略）＋開始時間（可省略）
+//   機械肩推 35kg 7下*3           ← 動作 重量單位 次數下*組數（kg／公斤／lb／磅；*、x、× 皆可；「組」可加可不加）
+//   繩索側平舉 3.75kg 左 8-10下*2 ← 重量後的文字當備註；次數是範圍時記較小的數字
+//   伏地挺身 徒手 15下*3          ← 徒手（或重量 0）
+const MEMO_HEAD = /^(\d{4})\s*[./\-年]\s*(\d{1,2})\s*[./\-月]\s*(\d{1,2})\s*日?\s*(.*?)\s*(?:(\d{1,2})[:：](\d{2}))?\s*$/;
+const MEMO_SET = /^(.+?)\s*(?:(\d+(?:\.\d+)?)\s*(kg|公斤|lbs?|磅)|(徒手))\s*(.*?)\s*(\d+)(?:\s*[-~～]\s*(\d+))?\s*下\s*(?:[*xX×＊]\s*(\d+)\s*組?)?\s*$/i;
+function parseMemo(text) {
+  const workouts = [], bad = [];
+  let cur = null;
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line) return;
+    const h = line.match(MEMO_HEAD);
+    if (h) {
+      const [, y, mo, d, loc, hh, mm] = h;
+      const t = new Date(+y, +mo - 1, +d, hh != null ? +hh : 12, hh != null ? +mm : 0).getTime();
+      cur = { startedAt: t, hasTime: hh != null, location: loc.trim(), items: [] };
+      workouts.push(cur);
+      return;
+    }
+    const m = line.match(MEMO_SET);
+    if (!m || !cur) { bad.push({ line: i + 1, text: line, why: cur ? '看不懂這行' : '前面沒有日期' }); return; }
+    const [, name, w, u, bw, note, r1, r2, n] = m;
+    const unit = bw ? state.unit : /lb|磅/i.test(u) ? 'lb' : 'kg';
+    const reps = +r1, sets = n ? +n : 1;
+    const notes = [note.trim(), r2 ? `${r1}-${r2}下` : ''].filter(Boolean).join(' · ');
+    if (!reps || sets > 50) { bad.push({ line: i + 1, text: line, why: '次數或組數不合理' }); return; }
+    cur.items.push({ name: name.trim(), weight: bw ? 0 : +w, unit, reps, sets, note: notes });
+  });
+  return { workouts: workouts.filter((w) => w.items.length), empty: workouts.filter((w) => !w.items.length).length, bad };
+}
+const memoKey = (w) => `${new Date(w.startedAt).toDateString()}|${w.location}`;
+async function importMemo(parsed) {
+  const existing = new Set(state.workouts.filter((w) => w.importKey).map((w) => w.importKey));
+  let added = 0, skipped = 0, newEx = 0, newLoc = 0;
+  for (const pw of parsed.workouts) {
+    const key = memoKey(pw);
+    if (existing.has(key)) { skipped++; continue; }
+    let locationId = null;
+    if (pw.location) {
+      let l = state.locations.find((x) => x.name === pw.location);
+      if (!l) { l = { id: uid(), name: pw.location, createdAt: Date.now() }; await saveLocation(l); newLoc++; }
+      locationId = l.id;
+    }
+    const w = { id: uid(), startedAt: pw.startedAt, endedAt: pw.startedAt, locationId, note: '', entries: [], imported: true, importKey: key };
+    let k = 0;
+    for (const it of pw.items) {
+      let ex = state.exercises.find((e) => e.name === it.name);
+      if (!ex) { ex = { id: uid(), name: it.name, createdAt: Date.now() }; await saveExercise(ex); newEx++; }
+      // 同一個動作連續出現（例如 25kg 一組、35kg 三組）併在同一張卡；中間隔了別的動作就另開一張，保留原本順序
+      let en = w.entries.at(-1);
+      if (!en || en.exerciseId !== ex.id) { en = { id: uid(), exerciseId: ex.id, unit: it.unit, plan: null, sets: [] }; w.entries.push(en); }
+      for (let j = 0; j < it.sets; j++) {
+        en.sets.push({ id: uid(), weight: it.weight, unit: it.unit, reps: it.reps, startedAt: null, completedAt: pw.startedAt + (++k) * 1000,
+          restSec: null, setSec: null, restApprox: false, ...(it.note ? { note: it.note } : {}) });
+      }
+    }
+    await saveWorkout(w); existing.add(key); added++;
+  }
+  return { added, skipped, newEx, newLoc };
+}
+function openMemoImport() {
+  openModal(`<h2>從備忘錄匯入</h2>
+    <p class="muted" style="margin-top:0">把備忘錄的內容整段貼上，一次可以貼很多天。每一天用「日期 地點 時間」開頭，例如：<br>
+      <code>2026.12.14 艾美 17:50</code><br><code>機械肩推 35kg 7下*3</code></p>
+    <textarea id="memo" rows="9" placeholder="在這裡貼上…"></textarea>
+    <div id="memo-preview"></div>
+    <div class="row" style="margin-top:10px"><button class="grow" id="m-cancel">取消</button><button class="grow primary" id="m-go" disabled>匯入</button></div>`, (m) => {
+    const ta = $('#memo', m), pv = $('#memo-preview', m), go = $('#m-go', m);
+    let parsed = null;
+    const refresh = () => {
+      parsed = parseMemo(ta.value);
+      const dup = new Set(state.workouts.filter((w) => w.importKey).map((w) => w.importKey));
+      const nSets = (pw) => pw.items.reduce((a, it) => a + it.sets, 0);
+      const fresh = parsed.workouts.filter((pw) => !dup.has(memoKey(pw)));
+      pv.innerHTML = !ta.value.trim() ? '' : `
+        ${parsed.workouts.map((pw) => `<div class="memo-w${dup.has(memoKey(pw)) ? ' dup' : ''}"><b>${fmtDate(pw.startedAt)}</b>
+          <span class="muted">${pw.hasTime ? fmtTime(pw.startedAt) : '（沒寫時間）'}${pw.location ? ` · ${ic('map-pin','pin')}${esc(pw.location)}` : ''} · ${nSets(pw)} 組${dup.has(memoKey(pw)) ? ' · 已匯入過，會略過' : ''}</span>
+          <div class="memo-items">${pw.items.map((it) => `${esc(it.name)} <span class="muted">${fmtSet(it)}${it.sets > 1 ? ` ×${it.sets}組` : ''}</span>`).join('<br>')}</div></div>`).join('')}
+        ${parsed.bad.length ? `<div class="memo-bad"><b>${parsed.bad.length} 行看不懂，不會匯入：</b>${parsed.bad.map((b) => `<br>第 ${b.line} 行「${esc(b.text)}」：${b.why}`).join('')}</div>` : ''}`;
+      go.disabled = !fresh.length;
+      go.textContent = fresh.length ? `匯入 ${fresh.length} 次訓練` : '匯入';
+    };
+    ta.oninput = refresh;
+    $('#m-cancel', m).onclick = closeModal;
+    go.onclick = async () => {
+      go.disabled = true;
+      const r = await importMemo(parsed);
+      closeModal();
+      toast(`已匯入 ${r.added} 次訓練${r.skipped ? `，略過 ${r.skipped} 次重複` : ''}${r.newEx ? `，新增 ${r.newEx} 個動作` : ''}${r.newLoc ? `、${r.newLoc} 個地點` : ''}`);
+      route();
+    };
+    setTimeout(() => ta.focus(), 300);
+  });
+}
+
 function exportData() {
   if (window.DEMO) return toast('測試版無法下載檔案，正式版才能匯出');
   const data = { app: 'fitness-tracker', version: 2, exportedAt: new Date().toISOString(),

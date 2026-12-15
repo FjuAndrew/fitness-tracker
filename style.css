@@ -270,3 +270,13 @@ h2 .ic { width: 1em; height: 1em; }
 .howto li { margin-bottom: 8px; }
 .howto code { background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
 b > .ic { vertical-align: -.18em; }
+
+/* 從備忘錄匯入 */
+textarea#memo { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text, #e5e7eb); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px; font: inherit; font-size: 15px; line-height: 1.5; resize: vertical; }
+#memo-preview { max-height: 38vh; overflow-y: auto; margin-top: 10px; }
+.memo-w { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.memo-w.dup { opacity: .5; }
+.memo-items { margin-top: 4px; line-height: 1.6; }
+.memo-bad { margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(239, 68, 68, .12); color: #fca5a5; font-size: 13px; line-height: 1.6; }
+.modal code { background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
