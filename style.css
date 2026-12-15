@@ -282,3 +282,6 @@ textarea#memo { width: 100%; box-sizing: border-box; background: var(--bg); colo
 .modal code { background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
 .tag-hard { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 999px; background: rgba(239, 68, 68, .16); color: #fca5a5; margin-right: 4px; }
 .set-note { font-size: 12px; }
+.cardio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.cardio-grid .stepper input { font-size: 18px; }
+.cardio-grid .stepper-label .muted { font-size: 11px; }

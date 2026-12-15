@@ -52,7 +52,11 @@ const ICONS = {
 };
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
-const fmtSet = (s) => (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`)
+// 有氧：時間、斜度、速度、阻力、距離（有填的才顯示）
+const CARDIO_FIELDS = [['min', '分鐘', 1], ['incline', '斜度', 0.5], ['speed', '速度', 0.1], ['level', '阻力', 1], ['km', '公里', 0.1]];
+const fmtCardio = (s) => [s.min ? `${fmtNum(s.min)} 分鐘` : '', s.incline != null && s.incline !== '' ? `斜度 ${fmtNum(+s.incline)}` : '',
+  s.speed ? `速度 ${fmtNum(+s.speed)}` : '', s.level ? `阻力 ${fmtNum(+s.level)}` : '', s.km ? `${fmtNum(+s.km)} 公里` : ''].filter(Boolean).join(' · ');
+const fmtSet = (s) => s.kind === 'cardio' ? fmtCardio(s) + (s.hard || s.note ? `（${[s.hard ? '吃力' : '', s.note || ''].filter(Boolean).join(' · ')}）` : '') : (s.weight ? `${fmtNum(s.weight)}${s.unit}×${s.reps}` : `徒手×${s.reps}`)
   + ((s.note || s.hard) ? `（${[s.hard ? '吃力' : '', s.note || ''].filter(Boolean).join(' · ')}）` : '');
 
 // ---------- 狀態 ----------
@@ -150,6 +154,11 @@ function prevBlock(prev) {
 }
 function draftFor(w, entry) {
   if (state.drafts[entry.id]) return state.drafts[entry.id];
+  if (isCardio(entry.exerciseId)) {
+    const src = entry.sets.at(-1) || previousSets(entry.exerciseId, w)?.sets.at(-1);
+    const d = Object.fromEntries(CARDIO_FIELDS.map(([k]) => [k, src?.[k] ?? '']));
+    return (state.drafts[entry.id] = d);
+  }
   const last = entry.sets[entry.sets.length - 1];
   let d;
   const u = entryUnit(entry);
@@ -320,6 +329,12 @@ function setsTable(entry, editable) {
   const pending = p ? Math.max(0, p.sets - entry.sets.length) : 0;
   const imported = state.workouts.find((w) => w.entries.includes(entry))?.imported; // 匯入的沒有每組時間
   if (!entry.sets.length && !pending) return '';
+  if (isCardio(entry.exerciseId)) {
+    return `<table class="sets"><tr><th>#</th><th>內容</th><th>組間休息</th></tr>
+      ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}"><td>${i + 1}</td>
+        <td>${esc(fmtCardio(s))}${s.hard ? ' <span class="tag-hard">吃力</span>' : ''}${s.note ? ` <span class="set-note muted">${esc(s.note)}</span>` : ''}</td>
+        <td>${s.restSec == null ? '—' : fmtDur(s.restSec)}</td></tr>`).join('')}</table>`;
+  }
   // 還沒做的組跟著目前輸入框的數值走：第一組調整重量後，後面的組自動沿用
   const d = pending ? state.drafts[entry.id] : null;
   const pendRows = Array.from({ length: pending }, (_, k) => `<tr class="pending"><td>${entry.sets.length + k + 1}</td>
@@ -331,6 +346,13 @@ function setsTable(entry, editable) {
       <td class="muted">${s.hard ? '<span class="tag-hard">吃力</span>' : ''}${s.note ? `<span class="set-note">${esc(s.note)}</span>` : ''}${s.hard || s.note || imported ? '' : s.setSec != null ? `做 ${fmtDur(s.setSec)}` : fmtTime(s.completedAt)}</td></tr>`).join('')}
     ${pendRows}
   </table>`;
+}
+// 有氧輸入：時間必填，其他有就填（跑步機填斜度、速度；飛輪填阻力…）
+function cardioInputs(entryId, d) {
+  return `<div class="cardio-grid">${CARDIO_FIELDS.map(([k, label]) => `<div><div class="stepper-label">${label}${k === 'min' ? '' : '<span class="muted">（選填）</span>'}</div>
+    <div class="stepper"><button data-step="${k}" data-dir="-1" data-entry="${entryId}">−</button>
+    <input type="text" inputmode="decimal" data-field="${k}" data-entry="${entryId}" value="${esc(d[k] ?? '')}">
+    <button data-step="${k}" data-dir="1" data-entry="${entryId}">+</button></div></div>`).join('')}</div>`;
 }
 function stepper(kind, entryId, value, unitLabel) {
   const mode = kind === 'weight' ? 'decimal' : 'numeric';
@@ -457,11 +479,21 @@ function renderActive() {
         ${p ? `<div class="plan-line tap" data-edit-plan="${en.id}" title="點一下修改目標">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ic('circle-check','ok') : ''}</div>` : ''}
         ${prevBlock(prev)}
         ${setsTable(en, true)}
-        ${weightWheel(en.id, d.weight, entryUnit(en))}
-        <div class="inputs">${stepper('reps', en.id, d.reps)}</div>
+        ${isCardio(en.exerciseId) ? cardioInputs(en.id, d) : `${weightWheel(en.id, d.weight, entryUnit(en))}
+        <div class="inputs">${stepper('reps', en.id, d.reps)}</div>`}
         ${(() => {
           const n = en.sets.length + 1;
           const of = p && !doneAll ? `（共 ${p.sets} 組）` : '';
+          if (isCardio(en.exerciseId)) {
+            if (w.pending?.entryId === en.id) {
+              return `<button class="primary big" data-complete="${en.id}">${ic('check')}完成，記錄這次有氧</button>
+                <div class="row between sub"><span class="muted">已計時 <b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b>（沒填時間會用這個）</span>
+                <button class="ghost" data-cancel-start="1">取消開始</button></div>`;
+            }
+            return `<button class="go big" data-start="${en.id}">${ic('play', 'solid')}開始計時</button>
+              <div class="row between sub"><span class="muted">做完再按完成；也可以直接填時間</span>
+              <button class="ghost" data-complete="${en.id}">直接記錄</button></div>`;
+          }
           if (w.pending?.entryId === en.id) {
             return `<button class="primary big" data-complete="${en.id}">${ic('check')}完成第 ${n} 組${of}</button>
               <div class="row between sub"><span class="muted">按下開始後已過 <b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b></span>
@@ -506,7 +538,7 @@ function renderActive() {
       const { entry, dir } = step.dataset;
       const kind = step.dataset.step;
       const d = state.drafts[entry];
-      const inc = kind === 'weight' ? stepNow() : 1;
+      const inc = kind === 'weight' ? stepNow() : CARDIO_FIELDS.find(([k]) => k === kind)?.[2] ?? 1;
       const cur = parseFloat(d[kind]) || 0;
       d[kind] = Math.max(0, round1(cur + inc * Number(dir)));
       updatePending(entry);
@@ -558,6 +590,23 @@ function renderActive() {
 }
 async function completeSet(w, entryId) {
   const d = state.drafts[entryId];
+  const entry0 = w.entries.find((en) => en.id === entryId);
+  if (isCardio(entry0.exerciseId)) {
+    const num = (v) => (String(v).trim() === '' ? null : parseFloat(String(v).replace(',', '.')));
+    const startedAt = w.pending?.entryId === entryId ? w.pending.t : null;
+    let min = num(d.min);
+    // 有按「開始」又沒填時間 → 用實際經過的時間
+    if (!(min > 0) && startedAt) min = Math.max(1, Math.round((Date.now() - startedAt) / 60000));
+    if (!(min > 0)) return toast('請輸入時間（分鐘）');
+    const set = { id: uid(), kind: 'cardio', weight: 0, reps: 0, unit: entryUnit(entry0), min: round1(min), startedAt, completedAt: Date.now() };
+    for (const [k] of CARDIO_FIELDS.slice(1)) { const v = num(d[k]); if (v != null && v >= 0) set[k] = round1(v); }
+    entry0.sets.push(set);
+    w.pending = null; recomputeRests(w);
+    d.min = set.min;
+    await saveWorkout(w); renderActive(); haptic(15);
+    document.querySelector(`tr[data-set="${set.id}"]`)?.classList.add('just');
+    return toast('已記錄', 'check');
+  }
   const weight = parseFloat(String(d.weight).replace(',', '.'));
   const reps = parseInt(d.reps, 10);
   if (!(weight >= 0) || !(reps > 0)) return toast('請輸入重量和次數（徒手動作重量填 0）');
@@ -579,6 +628,26 @@ async function completeSet(w, entryId) {
 function editSet(w, entryId, setId, rerender) {
   const entry = w.entries.find((en) => en.id === entryId);
   const s = entry.sets.find((x) => x.id === setId);
+  if (s.kind === 'cardio') {
+    return openModal(`<h2>編輯有氧</h2>
+      <div class="cardio-grid">${CARDIO_FIELDS.map(([k, label]) => `<div><div class="stepper-label">${label}</div><input type="text" inputmode="decimal" id="ec-${k}" value="${esc(s[k] ?? '')}"></div>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="danger" id="edel">刪除</button><span class="grow"></span>
+        <button id="ecancel">取消</button><button class="primary" id="esave">儲存</button></div>`, (m) => {
+      $('#ecancel', m).onclick = closeModal;
+      $('#esave', m).onclick = async () => {
+        const vals = Object.fromEntries(CARDIO_FIELDS.map(([k]) => [k, $(`#ec-${k}`, m).value.trim()]));
+        const min = parseFloat(vals.min);
+        if (!(min > 0)) return toast('請輸入時間（分鐘）');
+        for (const [k] of CARDIO_FIELDS) { if (vals[k] === '') delete s[k]; else { const v = parseFloat(vals[k].replace(',', '.')); if (v >= 0) s[k] = round1(v); } }
+        await saveWorkout(w); closeModal(); rerender();
+      };
+      $('#edel', m).onclick = async () => {
+        entry.sets = entry.sets.filter((x) => x.id !== setId);
+        recomputeRests(w); delete state.drafts[entryId];
+        await saveWorkout(w); closeModal(); rerender();
+      };
+    });
+  }
   openModal(`<h2>編輯這組</h2>
     <div class="inputs">
       <div><div class="stepper-label">重量（${s.unit}）</div><input type="text" inputmode="decimal" id="ew" value="${s.weight}"></div>
@@ -792,9 +861,10 @@ function addToCalendar(w) {
 const calBtnLabel = (w) => (w.calAt ? `${ic('calendar-check')}已加入行事曆 · 再加一次` : `${ic('calendar-plus')}加入行事曆`);
 
 // ---------- 部位 ----------
-const MUSCLES = ['胸', '背', '腿', '肩', '手臂', '核心', '其他'];
+const MUSCLES = ['胸', '背', '腿', '肩', '手臂', '核心', '有氧', '其他'];
 // 依動作名稱自動判斷部位（使用者可以在動作頁改）；順序有意義：先比對較明確的關鍵字
 const MUSCLE_GUESS = [
+  ['有氧', ['跑步', '飛輪', '划船機', '橢圓', '腳踏車', '單車', '登山機', '爬樓梯', '樓梯機', '有氧', '快走', '慢跑', '跳繩', '游泳']],
   ['腿', ['深蹲', '腿推', '腿屈', '腿伸', '弓箭步', '分腿', '臀', '小腿', '腿']],
   ['背', ['硬舉', '划船', '引體', '下拉', '背', '聳肩']],
   ['胸', ['臥推', '胸', '飛鳥', '夾胸', '伏地挺身', '撐體']],
@@ -807,6 +877,8 @@ function guessMuscle(name) {
   return '其他';
 }
 const muscleOf = (ex) => (ex ? ex.muscle || guessMuscle(ex.name) : '其他');
+// 部位選「有氧」的動作改用時間／斜度／速度記錄
+const isCardio = (exId) => muscleOf(state.exercises.find((e) => e.id === exId)) === '有氧';
 function muscleCard(ws) {
   if (hist.ex) return ''; // 已篩選單一動作時，部位分布沒有意義
   const [a, b] = periodRange(hist.period);
@@ -833,7 +905,7 @@ function computePRs() {
   const ws = state.workouts.filter((w) => w.endedAt).sort((a, b) => a.startedAt - b.startedAt);
   for (const w of ws) {
     for (const en of w.entries) {
-      if (!en.sets.length) continue;
+      if (!en.sets.length || en.sets[0].kind === 'cardio') continue; // 有氧不算重量紀錄
       const top = en.sets.reduce((a, b) => {
         const ka = convert(a.weight, a.unit, 'kg'), kb = convert(b.weight, b.unit, 'kg');
         return kb > ka + 1e-9 || (Math.abs(kb - ka) < 1e-9 && b.reps > a.reps) ? b : a;
@@ -1049,14 +1121,15 @@ function renderWorkoutDetail(id) {
 async function repeatWorkout(src) {
   if (activeWorkout()) return toast('目前有進行中的訓練，請先結束它');
   const items = src.entries.filter((en) => en.sets.length).map((en) => {
+    if (en.sets[0].kind === 'cardio') return { exerciseId: en.exerciseId, plan: null, cardio: fmtCardio(en.sets.at(-1)) };
     const top = en.sets.reduce((a, b) => (convert(b.weight, b.unit, 'kg') > convert(a.weight, a.unit, 'kg') ? b : a));
     const plan = en.plan || { sets: en.sets.length, weight: top.weight, unit: top.unit, reps: top.reps };
     return { exerciseId: en.exerciseId, plan };
   });
-  const ok = await confirmBox(`用這次的內容開始新訓練？\n${items.map((it) => `${exName(it.exerciseId)}：${it.plan.sets} 組 × ${fmtNum(it.plan.weight)} ${it.plan.unit} × ${it.plan.reps} 下`).join('\n')}`, '開始訓練');
+  const ok = await confirmBox(`用這次的內容開始新訓練？\n${items.map((it) => `${exName(it.exerciseId)}：${it.cardio || `${it.plan.sets} 組 × ${fmtNum(it.plan.weight)} ${it.plan.unit} × ${it.plan.reps} 下`}`).join('\n')}`, '開始訓練');
   if (!ok) return;
   await saveWorkout({ id: uid(), startedAt: Date.now(), endedAt: null, locationId: src.locationId || null, note: '',
-    entries: items.map((it) => ({ id: uid(), exerciseId: it.exerciseId, plan: { ...it.plan }, sets: [] })) });
+    entries: items.map((it) => ({ id: uid(), exerciseId: it.exerciseId, plan: it.plan ? { ...it.plan } : null, sets: [] })) });
   state.drafts = {};
   location.hash = '#train';
 }
@@ -1082,7 +1155,9 @@ function renderExerciseDetail(id) {
     .filter((x) => x.sets.length)
     .sort((a, b) => b.w.startedAt - a.w.startedAt);
   // 依地點分組（未指定地點自成一組），最近練過的地點排第一
-  const heavier = (a, b) => {
+  const cardio = isCardio(id);
+  const totalMin = (sets) => sets.reduce((n, x) => n + (x.min || 0), 0);
+  const heavier = cardio ? (a, b) => ((b.min || 0) > (a.min || 0) ? b : a) : (a, b) => {
     const ka = convert(a.weight, a.unit, 'kg'), kb = convert(b.weight, b.unit, 'kg');
     return kb > ka || (kb === ka && b.reps > a.reps) ? b : a;
   };
@@ -1096,7 +1171,7 @@ function renderExerciseDetail(id) {
   for (const g of groups) g.best = g.sessions.flatMap((x) => x.sets).reduce(heavier);
   const slide = (g, i) => `<div class="slide" data-slide="${i}">
       <div class="row between"><b>${ic('map-pin','pin')}${esc(g.name)}</b><span class="muted">${g.sessions.length} 次</span></div>
-      <div class="muted" style="margin-top:4px">最重紀錄 <b class="best">${fmtSet(g.best)}</b>（${fmtDate(g.best.completedAt)}）</div>
+      <div class="muted" style="margin-top:4px">${cardio ? '最長一次' : '最重紀錄'} <b class="best">${fmtSet(g.best)}</b>（${fmtDate(g.best.completedAt)}）</div>
       <div class="fig" id="trend-${i}"><svg></svg><div class="tip" hidden></div></div>
       ${g.sessions.length < 2 ? '<p class="muted">在這裡再多練幾次，就會看到趨勢線。</p>' : ''}
     </div>`;
@@ -1104,7 +1179,7 @@ function renderExerciseDetail(id) {
     <div class="row between"><h1>${esc(ex.name)}</h1><button class="ghost" id="rename">改名</button></div>
     <div class="muscle-pick"><span class="muted">部位</span>${MUSCLES.map((m) => `<button class="chip ${muscleOf(ex) === m ? 'on' : ''}" data-muscle="${m}">${m}</button>`).join('')}
       ${ex.muscle ? '' : '<span class="muted" style="font-size:13px">（依名稱自動判斷，點選可修改）</span>'}</div>
-    ${groups.length ? `<div class="card"><b>重量趨勢</b><span class="muted">（每次訓練最重的一組，${state.unit}）</span>
+    ${groups.length ? `<div class="card"><b>${cardio ? '時間趨勢' : '重量趨勢'}</b><span class="muted">${cardio ? '（每次訓練的總分鐘數）' : `（每次訓練最重的一組，${state.unit}）`}</span>
       ${groups.length > 1 ? `<div class="loc-tabs" id="loc-tabs">${groups.map((g, i) => `<button class="chip ${i ? '' : 'on'}" data-go="${i}">${esc(g.name)}</button>`).join('')}</div>
         <p class="muted" style="margin:4px 0 0;font-size:13px">左右滑動切換地點</p>` : ''}
       <div class="carousel" id="carousel">${groups.map(slide).join('')}</div></div>` : ''}
@@ -1119,6 +1194,7 @@ function renderExerciseDetail(id) {
   groups.forEach((g, i) => {
     // 每次訓練取最重的一組，換算成目前單位
     const pts = g.sessions.map(({ w, sets }) => {
+      if (cardio) { const v = totalMin(sets); return { t: w.startedAt, v, set: sets[0], label: `${fmtNum(v)} 分鐘` }; }
       const top = sets.reduce(heavier);
       return { t: w.startedAt, v: round1(convert(top.weight, top.unit, state.unit)), set: top };
     }).reverse();
@@ -1208,7 +1284,7 @@ function drawTrend(fig, pts) {
     const cross = svg.querySelector('#cross');
     cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
     tip.textContent = '';
-    const b = document.createElement('b'); b.textContent = `${fmtNum(p.v)} ${state.unit} × ${p.set.reps}`;
+    const b = document.createElement('b'); b.textContent = p.label || `${fmtNum(p.v)} ${state.unit} × ${p.set.reps}`;
     tip.append(fmtDate(p.t), document.createElement('br'), b);
     tip.hidden = false;
     const tw = tip.offsetWidth;
@@ -1343,6 +1419,19 @@ function parseMemo(text) {
     const hard = MEMO_HARD.test(line);
     const body = line.replace(MEMO_HARD, ' ').replace(/\s+/g, ' ').trim();
     let item = null;
+    // 有氧：「跑步機 斜度12 速度4.5 13分鐘」（順序不限；也可寫 阻力／等級、公里）
+    const cMin = body.match(/(\d+(?:\.\d+)?)\s*(?:分鐘|分|min)/i);
+    if (cMin && !/\d\s*下/.test(body) && cur) {
+      const num = (re) => { const x = body.match(re); return x ? +x[1] : undefined; };
+      const name = (body.match(/^(.+?)\s*(?=斜度|坡度|速度|阻力|等級|\d)/) || [])[1];
+      if (name) {
+        const c = { min: +cMin[1], incline: num(/(?:斜度|坡度)\s*[:：]?\s*(\d+(?:\.\d+)?)/), speed: num(/速度\s*[:：]?\s*(\d+(?:\.\d+)?)/),
+          level: num(/(?:阻力|等級)\s*[:：]?\s*(\d+(?:\.\d+)?)/), km: num(/(\d+(?:\.\d+)?)\s*(?:公里|km)/i) };
+        for (const k of Object.keys(c)) if (c[k] === undefined) delete c[k];
+        cur.items.push({ name: name.trim(), kind: 'cardio', ...c, weight: 0, reps: 0, unit: state.unit, sets: 1, note: '', hard });
+        return;
+      }
+    }
     const m = body.match(MEMO_SET);
     if (m) {
       const [, name, w, u, note, r1, r2, n] = m;
@@ -1378,11 +1467,13 @@ async function importMemo(parsed) {
     for (const it of pw.items) {
       let ex = state.exercises.find((e) => e.name === it.name);
       if (!ex) { ex = { id: uid(), name: it.name, createdAt: Date.now() }; await saveExercise(ex); newEx++; }
+      if (it.kind === 'cardio' && muscleOf(ex) !== '有氧' && !ex.muscle) { ex.muscle = '有氧'; await saveExercise(ex); }
       // 同一個動作連續出現（例如 25kg 一組、35kg 三組）併在同一張卡；中間隔了別的動作就另開一張，保留原本順序
       let en = w.entries.at(-1);
       if (!en || en.exerciseId !== ex.id) { en = { id: uid(), exerciseId: ex.id, unit: it.unit, plan: null, sets: [] }; w.entries.push(en); }
       for (let j = 0; j < it.sets; j++) {
-        en.sets.push({ id: uid(), weight: it.weight, unit: it.unit, reps: it.reps, startedAt: null, completedAt: pw.startedAt + (++k) * 1000,
+        const cardio = it.kind === 'cardio' ? Object.fromEntries(['kind', ...CARDIO_FIELDS.map(([f]) => f)].filter((f) => it[f] != null).map((f) => [f, it[f]])) : {};
+        en.sets.push({ id: uid(), ...cardio, weight: it.weight, unit: it.unit, reps: it.reps, startedAt: null, completedAt: pw.startedAt + (++k) * 1000,
           restSec: null, setSec: null, restApprox: false, ...(it.note ? { note: it.note } : {}), ...(it.hard ? { hard: true } : {}) });
       }
     }
@@ -1393,7 +1484,7 @@ async function importMemo(parsed) {
 function openMemoImport() {
   openModal(`<h2>從備忘錄匯入</h2>
     <p class="muted" style="margin-top:0">把備忘錄的內容整段貼上，一次可以貼很多天。每一天用「日期 地點 時間」開頭，例如：<br>
-      <code>2026.12.14 艾美 17:50</code><br><code>機械肩推 35kg 7下*3</code><br><code>捲腹向上 10-12下*2 ❌</code><br>沒寫重量會當成徒手；有 ❌ 的會標成「吃力」。</p>
+      <code>2026.12.14 艾美 17:50</code><br><code>機械肩推 35kg 7下*3</code><br><code>捲腹向上 10-12下*2 ❌</code><br><code>跑步機 斜度12 速度4.5 13分鐘</code><br>沒寫重量會當成徒手；有 ❌ 的會標成「吃力」；寫分鐘的會當成有氧。</p>
     <textarea id="memo" rows="9" placeholder="在這裡貼上…"></textarea>
     <div id="memo-preview"></div>
     <div class="row" style="margin-top:10px"><button class="grow" id="m-cancel">取消</button><button class="grow primary" id="m-go" disabled>匯入</button></div>`, (m) => {
