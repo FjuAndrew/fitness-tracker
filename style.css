@@ -32,10 +32,21 @@ a { color: var(--accent); }
 .list-item:last-child { border-bottom: 0; }
 
 /* 訓練中 */
-.rest-banner { position: sticky; top: 0; z-index: 5; background: var(--accent-dark); color: #fff;
+/* 頂端安全區遮罩：iPhone 動態島／瀏海那一條永遠是底色，往上滑的內容不會從狀態列底下透出來 */
+body::before { content: ''; position: fixed; top: 0; left: 0; right: 0; height: calc(var(--safe-t) + 8px); background: var(--bg); z-index: 15; pointer-events: none; }
+/* 計時列黏在動態島下方；上方與左右 8px 底色把後面捲動的內容蓋掉，看起來是乾淨的一條 */
+.rest-banner { position: sticky; top: calc(var(--safe-t) + 8px); z-index: 5; align-items: center; box-shadow: 0 -8px 0 8px var(--bg); background: var(--accent-dark); color: #fff;
   border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between;
   font-variant-numeric: tabular-nums; }
 .rest-banner b { font-size: 22px; }
+.rest-banner .rb-l { display: flex; flex-direction: column; min-width: 0; }
+.rest-banner small { font-size: 12px; opacity: .8; margin-top: 1px; font-variant-numeric: tabular-nums; }
+/* 每個動作的小計耗時（卡片右上角） */
+.ex-time { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ex-time .ic { margin-right: .2em; }
+.ex-time b { color: var(--text); font-weight: 600; }
+/* 每組完成時間點（做組時間下方小字） */
+.sets .done-at { display: block; font-size: 12px; opacity: .75; }
 .sets { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
 .sets th { color: var(--muted); font-weight: 400; font-size: 13px; text-align: left; padding: 4px; }
 .sets td { padding: 8px 4px; border-top: 1px solid var(--line); }

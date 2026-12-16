@@ -32,6 +32,7 @@ function fmtTime(ts) {
 // ===== 圖示 =====
 // 線條圖示取自 Lucide（ISC 授權，https://lucide.dev）：24×24、2px 線寬、圓角端點，整套風格一致
 const ICONS = {
+  'timer': '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
   'calendar-plus': '<path d="M16 18h6"/><path d="M16 2v3"/><path d="M19 15v6"/><path d="M21 11.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8.3"/><path d="M3 9h18"/><path d="M8 2v3"/>',
   'calendar-check': '<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="m9 15 2 2 4-4"/>',
   'dumbbell': '<path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/>',
@@ -128,6 +129,24 @@ function workoutDuration(w) {
   if (w.imported) return null; // 從備忘錄匯入的沒有結束時間
   const end = w.endedAt || Date.now();
   return (end - w.startedAt) / 1000;
+}
+// 每個動作的小計耗時 = 第 1 組「開始」到最後一組「完成」（含這個動作自己的組間休息）。
+// 第 1 組沒按開始就只能從完成時間算，會少算第 1 組本身，標成約略值（approx）。
+// 這個動作正在做（已按開始）時，live 為 true，畫面每秒跟著跳。
+function entrySpan(w, en) {
+  if (w.imported) return null;
+  const sets = en.sets.filter((s) => s.completedAt).sort((a, b) => a.completedAt - b.completedAt);
+  const live = !w.endedAt && w.pending?.entryId === en.id;
+  if (!sets.length) return live ? { start: w.pending.t, sec: (Date.now() - w.pending.t) / 1000, approx: false, live } : null;
+  const first = sets[0];
+  const start = first.startedAt || first.completedAt;
+  const end = live ? Date.now() : sets[sets.length - 1].completedAt;
+  return { start, sec: (end - start) / 1000, approx: !first.startedAt, live };
+}
+function entrySpanTag(w, en) {
+  const sp = entrySpan(w, en);
+  if (!sp) return '';
+  return `<span class="ex-time">${ic('timer')}${sp.approx ? '<span title="第 1 組沒按開始，從完成時間算起">~</span>' : ''}<b${sp.live ? ` data-since="${sp.start}"` : ''}>${fmtDur(sp.sec)}</b></span>`;
 }
 // 某動作上一次（不含目前這場）的組數。
 // 優先找「同一個地點」的最近一次（不同健身房器材重量可能不同）；
@@ -343,7 +362,7 @@ function setsTable(entry, editable) {
     ${entry.sets.map((s, i) => `<tr class="${editable ? 'tap' : ''}" data-set="${s.id}" data-entry="${entry.id}">
       <td>${i + 1}</td><td>${s.weight ? `${fmtNum(s.weight)} ${s.unit}` : '徒手'}${vsPlan(entry.plan, s)}</td><td>${s.reps}</td>
       <td>${s.restSec == null ? '—' : `${s.restApprox ? '<span class="muted" title="沒按開始，含做這組的時間">~</span>' : ''}${fmtDur(s.restSec)}`}</td>
-      <td class="muted">${s.hard ? '<span class="tag-hard">吃力</span>' : ''}${s.note ? `<span class="set-note">${esc(s.note)}</span>` : ''}${s.hard || s.note || imported ? '' : s.setSec != null ? `做 ${fmtDur(s.setSec)}` : fmtTime(s.completedAt)}</td></tr>`).join('')}
+      <td class="muted">${s.hard ? '<span class="tag-hard">吃力</span>' : ''}${s.note ? `<span class="set-note">${esc(s.note)}</span>` : ''}${imported ? '' : `${s.setSec != null ? `做 ${fmtDur(s.setSec)}` : ''}<span class="done-at">${fmtTime(s.completedAt)} 完成</span>`}</td></tr>`).join('')}
     ${pendRows}
   </table>`;
 }
@@ -466,8 +485,13 @@ function renderActive() {
     <div class="row between"><h1>訓練中 <span class="muted" data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></h1>
       <button class="end" id="finish">結束</button></div>
     <button class="chip" id="loc" style="margin:-6px 0 12px">${ic('map-pin')}${w.locationId ? esc(locName(w.locationId)) : '未指定地點'}${ic('chevron-right','chev')}</button>
-    ${w.pending ? `<div class="rest-banner working"><span>${esc(exName(entryById(w.pending.entryId)?.exerciseId))} 這組進行中</span><b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b></div>`
-      : last ? `<div class="rest-banner"><span>休息中</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>` : ''}
+    ${(() => {
+      // 黏在頂端的計時列：主計時（這組／休息）＋ 總時間，往下滑時也看得到總時間
+      const total = `<small>總時間 <span data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></small>`;
+      if (w.pending) return `<div class="rest-banner working"><span class="rb-l">${esc(exName(entryById(w.pending.entryId)?.exerciseId))} 這組進行中${total}</span><b data-since="${w.pending.t}">${fmtDur((Date.now() - w.pending.t) / 1000)}</b></div>`;
+      if (last) return `<div class="rest-banner"><span class="rb-l">休息中${total}</span><b data-since="${last}">${fmtDur((Date.now() - last) / 1000)}</b></div>`;
+      return '';
+    })()}
     ${w.entries.map((en) => {
       const d = draftFor(w, en);
       const prev = previousSets(en.exerciseId, w);
@@ -475,7 +499,7 @@ function renderActive() {
       const doneAll = p && en.sets.length >= p.sets;
       return `<div class="card" data-card="${en.id}">
         <div class="row between"><b>${esc(exName(en.exerciseId))}</b>
-          ${en.sets.length ? '' : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}</div>
+          ${en.sets.length ? entrySpanTag(w, en) : w.pending?.entryId === en.id ? entrySpanTag(w, en) : `<button class="ghost" data-remove-entry="${en.id}">移除</button>`}</div>
         ${p ? `<div class="plan-line tap" data-edit-plan="${en.id}" title="點一下修改目標">${planText(p)} · 已完成 ${Math.min(en.sets.length, p.sets)}/${p.sets}${doneAll ? ic('circle-check','ok') : ''}</div>` : ''}
         ${prevBlock(prev)}
         ${setsTable(en, true)}
@@ -1091,7 +1115,7 @@ function renderWorkoutDetail(id) {
     <h1>${fmtDate(w.startedAt)}</h1>
     <button class="chip" id="loc">${ic('map-pin')}${w.locationId ? esc(locName(w.locationId)) : '未指定地點'}${ic('chevron-right','chev')}</button>
     <p class="muted">${w.imported ? `${fmtTime(w.startedAt)} · 從備忘錄匯入` : `${fmtTime(w.startedAt)}–${w.endedAt ? fmtTime(w.endedAt) : '進行中'} · ${fmtDur(workoutDuration(w))}`} · ${allSets(w).length} 組 · 總訓練量 ${Math.round(volume(w, state.unit)).toLocaleString()} ${state.unit}</p>
-    ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>
+    ${w.entries.filter((en) => en.sets.length).map((en) => `<div class="card"><div class="row between"><a href="#exercise-${en.exerciseId}"><b>${esc(exName(en.exerciseId))}</b></a>${entrySpanTag(w, en)}</div>
       ${en.plan ? `<div class="plan-line">${planText(en.plan)} · 實際 ${en.sets.length} 組</div>` : ''}${setsTable(en, true)}</div>`).join('')}
     ${w.endedAt ? `<button class="primary big" id="again" style="margin-bottom:12px">${ic('rotate-ccw')}再練一次（同樣動作與目標）</button>` : ''}
     ${w.endedAt ? `<button class="big" id="cal" style="margin-bottom:12px">${calBtnLabel(w)}</button>` : ''}
