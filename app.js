@@ -484,7 +484,7 @@ function renderActive() {
   app.innerHTML = `
     <div class="row between"><h1>訓練中 <span class="muted" data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></h1>
       <button class="end" id="finish">結束</button></div>
-    <button class="chip" id="loc" style="margin:-6px 0 12px">${ic('map-pin')}${w.locationId ? esc(locName(w.locationId)) : '未指定地點'}${ic('chevron-right','chev')}</button>
+    <button class="chip" id="loc" style="margin:-6px 0 18px">${ic('map-pin')}${w.locationId ? esc(locName(w.locationId)) : '未指定地點'}${ic('chevron-right','chev')}</button>
     ${(() => {
       // 黏在頂端的計時列：主計時（這組／休息）＋ 總時間，往下滑時也看得到總時間
       const total = `<small>總時間 <span data-since="${w.startedAt}">${fmtDur(workoutDuration(w))}</span></small>`;
@@ -1370,7 +1370,7 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v1.1</p>`;
+    <p class="muted" style="text-align:center">健身紀錄 v1.2<br><span style="font-size:12px">${esc(safeTopInfo())}</span></p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
@@ -1616,6 +1616,41 @@ async function loadSampleData() {
 setInterval(() => {
   document.querySelectorAll('[data-since]').forEach((el) => { el.textContent = fmtDur((Date.now() - Number(el.dataset.since)) / 1000); });
 }, 1000);
+
+// ---------- 頂端安全區（動態島／瀏海）----------
+// iOS 26.1 之後，從主畫面打開的 App 有時 env(safe-area-inset-top) 會回傳 0（WebKit bug 301994），
+// 導致內容和計時列跑到動態島底下。做法：用隱藏元素量出 env() 的實際值；
+// 如果是 iPhone 主畫面 App、直向、量到的值太小，就改用依螢幕高度推估的狀態列高度。
+const safeTop = { env: 0, used: 0, standalone: false };
+function isStandalone() {
+  return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+}
+function probeSafeTop() {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;top:0;left:0;width:0;height:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none';
+  document.body.appendChild(el);
+  const env = el.offsetHeight;
+  el.remove();
+  const iPhone = /iPhone|iPod/.test(navigator.userAgent);
+  const portrait = innerHeight > innerWidth;
+  const standalone = isStandalone();
+  let used = env;
+  if (iPhone && standalone && portrait && env < 20) {
+    // 有動態島的機型（14 Pro 之後）螢幕高 852 以上，狀態列約 59～62pt；瀏海機型約 47pt
+    const h = Math.max(screen.height, screen.width);
+    used = h >= 852 ? 62 : h >= 812 ? 50 : 20;
+  }
+  Object.assign(safeTop, { env, used, standalone });
+  document.documentElement.style.setProperty('--safe-t', `${used}px`);
+}
+function safeTopInfo() {
+  return `頂端安全區 ${safeTop.used}px（系統回報 ${safeTop.env}px · ${safeTop.standalone ? '主畫面 App' : '瀏覽器'} · 螢幕 ${screen.width}×${screen.height}）`;
+}
+probeSafeTop();
+// 冷啟動時 env() 有時晚一點才有值，多量幾次；轉向、尺寸改變也重量
+[100, 500, 1500].forEach((ms) => setTimeout(probeSafeTop, ms));
+addEventListener('resize', probeSafeTop);
+addEventListener('orientationchange', () => setTimeout(probeSafeTop, 300));
 
 // ---------- 啟動 ----------
 (async () => {
