@@ -1370,7 +1370,8 @@ async function renderSettings() {
       <input type="file" id="file" accept="application/json,.json" hidden></div>
     <div class="card"><b>資料狀態</b><p class="muted">${state.workouts.filter((w) => w.endedAt).length} 次訓練、${state.exercises.length} 個動作。<br>
       ${DB.memoryMode ? '<b style="color:var(--danger)">目前是暫存模式：重新整理後資料會消失。</b><br>' : ''}瀏覽器長期保存：${persisted === true ? '已啟用' : persisted === false ? '未啟用（建議把網頁「加入主畫面」使用）' : '無法判斷'}</p></div>
-    <p class="muted" style="text-align:center">健身紀錄 v1.2<br><span style="font-size:12px">${esc(safeTopInfo())}</span></p>`;
+    <button class="big" id="check-update" style="margin-bottom:8px">檢查更新</button>
+    <p class="muted" style="text-align:center">健身紀錄 v1.3<br><span style="font-size:12px">${esc(safeTopInfo())}</span></p>`;
   app.onclick = async (e) => {
     const u = e.target.closest('[data-unit]');
     if (u) {
@@ -1410,6 +1411,7 @@ async function renderSettings() {
   const cn = $('#cal-name');
   if (cn) cn.onchange = async () => { state.cal.name = cn.value.trim() || CAL_DEFAULT.name; await DB.setSetting('cal', state.cal); renderSettings(); };
   $('#export').onclick = exportData;
+  $('#check-update').onclick = forceUpdate;
   $('#memo-import').onclick = openMemoImport;
   $('#import').onclick = () => $('#file').click();
   $('#file').onchange = (e) => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; };
@@ -1547,6 +1549,11 @@ function exportData() {
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   const d = new Date();
   const name = `fitness-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+  // iPhone 主畫面 App 用分享選單（可存到「檔案」、AirDrop、傳訊息），比下載連結可靠
+  const file = new File([blob], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    return navigator.share({ files: [file], title: name }).catch((err) => { if (err?.name !== 'AbortError') toast('分享失敗，請再試一次'); });
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
@@ -1617,6 +1624,33 @@ setInterval(() => {
   document.querySelectorAll('[data-since]').forEach((el) => { el.textContent = fmtDur((Date.now() - Number(el.dataset.since)) / 1000); });
 }, 1000);
 
+// ---------- 自動更新 ----------
+// 主畫面 App 很少整頁重新載入，所以：每次回到 App 都檢查一次新版；
+// 新版 service worker 接手後自動重新載入一次，畫面就會是新版。資料存在 IndexedDB，重新載入不會不見。
+let swReg = null;
+function setupUpdates() {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return; // 第一次安裝不用重新載入
+    if (activeWorkout()?.pending) return; // 正在做組時不打斷，下次開啟就是新版
+    reloaded = true; location.reload();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') swReg?.update().catch(() => {});
+  });
+}
+// 設定頁的「檢查更新」：清掉離線快取、更新 service worker 後重新載入
+async function forceUpdate() {
+  toast('正在檢查更新…');
+  try {
+    await swReg?.update();
+    for (const k of await caches.keys()) await caches.delete(k);
+  } catch { /* 離線時略過 */ }
+  location.reload();
+}
+
 // ---------- 頂端安全區（動態島／瀏海）----------
 // iOS 26.1 之後，從主畫面打開的 App 有時 env(safe-area-inset-top) 會回傳 0（WebKit bug 301994），
 // 導致內容和計時列跑到動態島底下。做法：用隱藏元素量出 env() 的實際值；
@@ -1656,6 +1690,6 @@ addEventListener('orientationchange', () => setTimeout(probeSafeTop, 300));
 (async () => {
   await loadAll();
   route();
-  try { if (!window.DEMO && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* 不支援 */ }
+  try { if (!window.DEMO && 'serviceWorker' in navigator && location.protocol !== 'file:') setupUpdates(); } catch { /* 不支援 */ }
   try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch { /* 不支援 */ }
 })();
